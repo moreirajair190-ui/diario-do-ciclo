@@ -13,7 +13,7 @@
 // Ciclo TDPM: ≥ 5 domínios incluindo ≥ 1 central. Ciclo MRMD: ≥ 1 central, < 5 domínios.
 // Diagnóstico exige pelo menos 2 ciclos sintomáticos.
 
-import { ITEMS, DOMAINS, SYMPTOM_IDS } from './data.js';
+import { ITEMS, DOMAINS, SYMPTOM_IDS } from './data.js?v=4';
 
 export const PRE_DAYS = [-7, -6, -5, -4, -3, -2, -1];
 export const POST_DAYS = [4, 5, 6, 7, 8, 9, 10];

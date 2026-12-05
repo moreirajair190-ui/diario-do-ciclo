@@ -1,18 +1,18 @@
-// Entremarés — app principal (PWA, sem build)
-import { SCALE, DOMAINS, ITEMS, SECTIONS, ALL_IDS, itemById } from './data.js';
-import { parseISO, addDays, diffDays, todayISO, cycleDayFrom, findOnsets, cycleLengths, predictNextOnset, analyzeAll, STATUS_TEXT, CYCLE_DX_TEXT } from './cpass.js';
-import { esc, fmtShort, signalFn, cpassPanel, CHART_LEGEND, averageProfile, profileChart, overlayChart, domainBars, heatmap, HEAT_LEGEND, cycleRing } from './charts.js';
-import { ARTICLES, CRISIS_HTML } from './learn.js';
-import { makeDemo } from './demo.js';
+// Lúnea — app principal (PWA, sem build)
+import { SCALE, DOMAINS, ITEMS, SECTIONS, ALL_IDS, itemById } from './data.js?v=4';
+import { parseISO, addDays, diffDays, todayISO, cycleDayFrom, findOnsets, cycleLengths, predictNextOnset, analyzeAll, STATUS_TEXT, CYCLE_DX_TEXT } from './cpass.js?v=4';
+import { esc, fmtShort, signalFn, cpassPanel, CHART_LEGEND, averageProfile, profileChart, overlayChart, domainBars, heatmap, HEAT_LEGEND, cycleRing, cycleMap, CMAP_LEGEND } from './charts.js?v=4';
+import { ARTICLES, CRISIS_HTML } from './learn.js?v=4';
+import { makeDemo } from './demo.js?v=4';
 
-const VERSION = '3.0';
+const VERSION = '4.0';
 const KEY = 'ciclo-tdpm.v1';
 const DEFAULTS = {
   settings: { name: '', cycleLen: 28, periodLen: 5, lastPeriod: null, reminder: '21:00', onboarded: false, demo: false, theme: 'auto', treatments: [] },
   entries: {},
 };
 let S = load();
-const ui = { route: null, calMonth: null, calAnim: '', ptab: 'geral', signal: 'core', heat: 42, ob: 0, obDir: '', ci: null, ciReturn: 'hoje' };
+const ui = { mapCycle: '', route: null, calMonth: null, calAnim: '', ptab: 'geral', signal: 'core', heat: 42, ob: 0, obDir: '', ci: null, ciReturn: 'hoje' };
 let installEvt = null;
 
 function load() {
@@ -72,6 +72,8 @@ const I = {
   shield: ic('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/>'),
   phone: ic('<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>'),
   edit: ic('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>'),
+  lock: ic('<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'),
+  life: ic('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="m5.6 5.6 3.6 3.6M14.8 14.8l3.6 3.6M14.8 9.2l3.6-3.6M5.6 18.4l3.6-3.6"/>'),
   moon: ic('<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>'),
   info: ic('<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>'),
   flame: ic('<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>'),
@@ -85,10 +87,12 @@ const I = {
 const chev = sized(I.right, 18, 'class="chev"');
 
 function logoSVG(anim = false) {
-  return `<svg viewBox="0 0 512 512" class="${anim ? 'logo-anim' : ''}" aria-hidden="true"><defs><linearGradient id="lgbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#244f7a"/><stop offset="1" stop-color="#6f5fd0"/></linearGradient><clipPath id="lgdisc"><circle cx="256" cy="272" r="146"/></clipPath></defs>
-  <rect width="512" height="512" fill="url(#lgbg)"/><circle cx="256" cy="272" r="146" fill="#fff" fill-opacity=".10"/>
-  <g clip-path="url(#lgdisc)"><path class="w1" d="M60 286 C150 236 204 238 256 272 S362 314 452 262 V440 H60Z" fill="#fff" fill-opacity=".32"/><path class="w2" d="M60 330 C152 290 204 296 256 322 S362 352 452 312 V440 H60Z" fill="#fff" fill-opacity=".92"/></g>
-  <circle cx="256" cy="272" r="146" fill="none" stroke="#fff" stroke-width="20"/><circle cx="256" cy="126" r="30" fill="#ff8f86" stroke="#fff" stroke-width="13"/></svg>`;
+  return `<svg viewBox="0 0 512 512" class="${anim ? 'logo-anim' : ''}" aria-hidden="true"><defs><linearGradient id="lgbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2a2a7a"/><stop offset=".6" stop-color="#5b46c4"/><stop offset="1" stop-color="#9a6fe0"/></linearGradient><mask id="lgcut"><rect width="512" height="512" fill="#fff"/><circle class="shadow" cx="312" cy="214" r="112" fill="#000"/></mask></defs>
+  <rect width="512" height="512" fill="url(#lgbg)"/>
+  <circle class="orbit" cx="256" cy="256" r="178" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="10" stroke-dasharray="2 22" stroke-linecap="round"/>
+  <g mask="url(#lgcut)"><circle cx="248" cy="262" r="128" fill="#fff"/></g>
+  <g class="sat"><circle cx="382" cy="150" r="26" fill="#ff8f86" stroke="#fff" stroke-width="10"/></g>
+  <circle class="star s1" cx="160" cy="146" r="7" fill="#fff"/><circle class="star s2" cx="122" cy="214" r="4.5" fill="#fff"/><circle class="star s3" cx="400" cy="380" r="5" fill="#fff"/></svg>`;
 }
 
 // ------------------------------------------------------------------ DADOS DERIVADOS
@@ -101,7 +105,7 @@ function getEntry(d) {
 }
 function cleanupEntry(d) {
   const e = S.entries[d];
-  if (e && (!e.flow || e.flow === 'none') && !answered(e) && !e.note) delete S.entries[d];
+  if (e && (!e.flow || e.flow === 'none') && !answered(e) && !e.note && !(e.tags || []).length) delete S.entries[d];
 }
 
 function cycleInfo(date = TODAY()) {
@@ -154,7 +158,7 @@ const crisisCard = (title = 'Você não está sozinha') => `<div class="card cri
 
 // ------------------------------------------------------------------ ROTAS E TRANSIÇÕES
 const TABS = ['hoje', 'calendario', 'padroes', 'mais'];
-const PARENT = { relatorio: 'padroes', ajustes: 'mais', aprender: 'mais', tratamentos: 'mais', checkin: 'hoje' };
+const PARENT = { sos: 'hoje', relatorio: 'padroes', ajustes: 'mais', aprender: 'mais', tratamentos: 'mais', checkin: 'hoje' };
 const ALIAS = { graficos: 'padroes', resultado: 'padroes', saber: 'aprender' };
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, '');
@@ -183,7 +187,9 @@ function transition(fn, dir) {
 }
 function onRoute() {
   closeSheet(true);
+  clearTimeout(breathT);
   const r = parseHash();
+  if (r.name === 'sos' && ui.route !== 'sos') ui.sosFrom = TABS.includes(ui.route) ? ui.route : 'hoje';
   if (!S.settings.onboarded) { draw(); return; }
   const dir = direction(ui.route, r.name);
   if (r.name === 'checkin' && ui.route !== 'checkin') {
@@ -220,7 +226,49 @@ function afterDraw() {
     };
     requestAnimationFrame(step);
   });
+  $app.querySelectorAll('svg.scrub').forEach(attachScrub);
   $app.querySelectorAll('[data-w]').forEach((el) => requestAnimationFrame(() => requestAnimationFrame(() => { el.style.width = el.dataset.w; })));
+}
+
+function attachScrub(svg) {
+  const g = svg.querySelector('.scrub-g');
+  if (!g) return;
+  const pts = JSON.parse(g.dataset.pts || '[]');
+  if (!pts.length) return;
+  const line = g.querySelector('.scrub-line'), dot = g.querySelector('.scrub-dot'), tip = g.querySelector('.scrub-tip');
+  const vb = svg.viewBox.baseVal;
+  const move = (ev) => {
+    const r = svg.getBoundingClientRect();
+    const x = ((ev.clientX - r.left) / r.width) * vb.width;
+    let best = pts[0];
+    for (const p of pts) if (Math.abs(p[0] - x) < Math.abs(best[0] - x)) best = p;
+    g.style.opacity = 1;
+    line.setAttribute('x1', best[0]); line.setAttribute('x2', best[0]);
+    dot.setAttribute('cx', best[0]); dot.setAttribute('cy', best[1]);
+    const tx = Math.min(vb.width - 45, Math.max(45, best[0]));
+    tip.setAttribute('transform', `translate(${tx},${Math.max(52, best[1])})`);
+    tip.querySelector('.t1').textContent = best[2];
+    tip.querySelector('.t2').textContent = `${String(best[3]).replace('.', ',')} — ${SCALE[Math.min(5, Math.max(0, Math.round(best[3]) - 1))].label}`;
+  };
+  svg.addEventListener('pointerdown', move);
+  svg.addEventListener('pointermove', move);
+  svg.addEventListener('pointerleave', () => { g.style.opacity = 0; });
+}
+let tipEl = null;
+function showTip(el) {
+  tipEl?.remove();
+  tipEl = document.createElement('div');
+  tipEl.className = 'tipbubble';
+  tipEl.textContent = el.dataset.tip;
+  document.body.appendChild(tipEl);
+  const r = el.getBoundingClientRect();
+  const w = tipEl.offsetWidth;
+  tipEl.style.left = `${Math.min(innerWidth - w - 8, Math.max(8, r.left + r.width / 2 - w / 2))}px`;
+  tipEl.style.top = `${r.top + scrollY - tipEl.offsetHeight - 8}px`;
+  $app.querySelectorAll('.cm-c.sel').forEach((c) => c.classList.remove('sel'));
+  el.classList.add('sel');
+  clearTimeout(showTip.t);
+  showTip.t = setTimeout(() => { tipEl?.remove(); el.classList.remove('sel'); }, 2200);
 }
 
 // ------------------------------------------------------------------ FOLHAS E DIÁLOGOS
@@ -277,6 +325,45 @@ function avatarInner(size = 20) {
   return n ? esc(n[0].toUpperCase()) : sized(I.heart, size);
 }
 
+const PHASE_TIPS = {
+  menses: ['Descanso também conta', 'Calor local, hidratação e movimento leve costumam aliviar as cólicas. Se o humor está melhorando, registre: isso faz parte do seu padrão.'],
+  post: ['Sua janela de energia', 'Muita gente se sente melhor nesta semana. Bom momento para adiantar tarefas difíceis e planejar uma semana pré-menstrual mais leve.'],
+  mid: ['Entre as fases', 'Os dias sem sintomas também contam: são eles que mostram a diferença entre antes e depois da menstruação.'],
+  pre: ['Seja gentil com você', 'É quando os sintomas costumam aparecer. Se puder, alivie a agenda, avise pessoas próximas e deixe a Caixa SOS à mão.'],
+};
+function symptomOnset() {
+  const onsets = findOnsets(S.entries);
+  if (onsets.length < 2) return null;
+  const prof = averageProfile(onsets, signalFn(S.entries, 'core')).filter((p) => p.cd < 0 && p.mean != null && p.n >= 2);
+  let start = null;
+  for (let i = prof.length - 1; i >= 0; i--) { if (prof[i].mean >= 3) start = prof[i].cd; else if (start != null) break; }
+  return start;
+}
+function predictionRange(info) {
+  const lens = cycleLengths(findOnsets(S.entries)).slice(-6);
+  if (lens.length < 2 || Math.min(...lens) === Math.max(...lens)) return null;
+  return [addDays(info.last, Math.min(...lens)), addDays(info.last, Math.max(...lens))];
+}
+function phaseCard(info) {
+  const k = info.phase.key;
+  const [title, tip] = PHASE_TIPS[k];
+  const lines = [];
+  const so = symptomOnset();
+  if (so != null) {
+    const until = info.daysTo + so;
+    lines.push([I.sparkle, `Seus sintomas emocionais costumam começar por volta do <b>dia −${-so}</b>${until > 0 && until <= 21 ? ` — daqui a <b>~${plural(until, 'dia', 'dias')}</b>` : until <= 0 && info.daysTo > 0 ? ' — você está nessa janela agora' : ''}.`]);
+  }
+  const ov = addDays(info.next, -14);
+  const ovd = diffDays(TODAY(), ov);
+  if (k !== 'menses' && ovd >= 0 && ovd <= 10) lines.push([I.moon, ovd ? `Ovulação estimada em <b>${fmtShort(ov)}</b> (em ${plural(ovd, 'dia', 'dias')}).` : 'Ovulação estimada para <b>hoje</b>.']);
+  else if (k === 'mid' || k === 'pre') lines.push([I.moon, 'Fase lútea: depois da ovulação. Em quem tem TDPM, é aqui que o cérebro reage mais às oscilações hormonais.']);
+  const rg = predictionRange(info);
+  if (rg && info.daysTo > 0) lines.push([I.drop, `Próxima menstruação provável entre <b>${fmtShort(rg[0])}</b> e <b>${fmtShort(rg[1])}</b>.`]);
+  return `<div class="card phase-card ${k}"><span class="pc-orb"></span><span class="tag">Hoje no seu ciclo</span><h3>${title}</h3><p>${tip}</p>
+    ${lines.length ? `<ul class="pc-list">${lines.map(([ic, l], i) => `<li style="--i:${i}">${sized(ic, 16)}<span>${l}</span></li>`).join('')}</ul>` : ''}
+    ${k === 'pre' ? '<a class="btn sm" href="#/sos">Abrir Caixa SOS</a>' : ''}</div>`;
+}
+
 VIEWS.hoje = function viewToday() {
   const today = TODAY();
   const info = cycleInfo(today);
@@ -302,9 +389,11 @@ VIEWS.hoje = function viewToday() {
   }
 
   h += `<div class="quick">
-    <button data-act="day" data-d="${today}"><i class="qi-coral">${I.drop}</i>Menstruação</button>
+    <button data-act="day" data-d="${today}"><i class="qi-coral">${I.drop}</i>Fluxo</button>
     <a href="#/checkin"><i class="qi-tide">${I.smile}</i>Sintomas</a>
-    <a href="#/padroes"><i class="qi-foam">${I.chart}</i>Padrões</a></div>`;
+    <a href="#/padroes"><i class="qi-foam">${I.chart}</i>Padrões</a>
+    <a href="#/sos" class="sos"><i class="qi-sos">${I.life}</i>SOS</a></div>`;
+  if (info) h += phaseCard(info);
 
   const { set: predSet } = predictedSet(addDays(today, -3), addDays(today, 3));
   h += '<div class="week">';
@@ -372,45 +461,54 @@ function openDay(d) {
   scrim.querySelector('[data-sheet-go]')?.addEventListener('click', () => { closeSheet(true); go(`checkin?d=${d}`); });
 }
 
-// ------------------------------------------------------------------ CHECK-IN GUIADO
+// ------------------------------------------------------------------ CHECK-IN GUIADO (por seções)
+const FACTORS = [['sono_ruim', 'Dormi mal'], ['sono_bom', 'Dormi bem'], ['exercicio', 'Exercício'], ['cafeina', 'Cafeína'], ['alcool', 'Álcool'], ['estresse', 'Estresse alto'], ['conflito', 'Conflito'], ['remedio', 'Tomei o remédio'], ['sexo', 'Relação sexual'], ['doente', 'Doente']];
+const sectionIndexOf = (id) => SECTIONS.findIndex((s) => s.ids.includes(id));
 function firstStep(d) {
   const e = S.entries[d];
   if (!e) return 'flow';
   const n = answered(e);
   if (n === 0) return e.flowSet ? 'mode' : 'flow';
   if (n >= ALL_IDS.length) return 'done';
-  return firstUnanswered(e);
+  return sectionIndexOf(ALL_IDS[firstUnanswered(e)]);
 }
 function startCheckin(d) {
   if (d > TODAY()) d = TODAY();
-  ui.ci = { d, step: firstStep(d), dir: '', ret: null, p: 0 };
+  ui.ci = { d, step: firstStep(d), dir: '', p: 0, celebrate: false };
 }
 function ciGo(step, dir = 'fwd') {
+  if (step === 'done' && typeof ui.ci.step === 'number') ui.ci.celebrate = true;
   ui.ci.step = step;
   ui.ci.dir = dir;
   draw();
+  window.scrollTo(0, 0);
 }
 function nextAfterFlow() {
   const e = S.entries[ui.ci.d];
   const n = answered(e);
   if (n >= ALL_IDS.length) return 'done';
   if (n === 0) return 'mode';
-  return firstUnanswered(e);
+  return sectionIndexOf(ALL_IDS[firstUnanswered(e)]);
 }
-const sectionOf = (id) => SECTIONS.find((s) => s.ids.includes(id))?.title || '';
+function scaleRow(id, cur) {
+  const it = itemById[id];
+  return `<div class="srow ${cur ? 'done' : ''}" data-row="${id}"><div class="srow-t"><b>${esc(it.short)}</b><span class="lbl">${cur ? SCALE[cur - 1].label : 'toque para avaliar'}</span></div>
+    <small>${esc(it.text)}</small>
+    <div class="dots6" role="radiogroup" aria-label="${esc(it.short)}">${SCALE.map((s) => `<button class="d6 v${s.v} ${cur === s.v ? 'on' : ''}" role="radio" aria-checked="${cur === s.v}" aria-label="${s.v} ${s.label}" data-act="ci-set" data-id="${id}" data-v="${s.v}">${s.v}</button>`).join('')}</div></div>`;
+}
 
 VIEWS.checkin = function viewCheckin() {
   if (!ui.ci) startCheckin(parseHash().params.d || TODAY());
   const { d, step, dir } = ui.ci;
   const e = S.entries[d] || { r: {} };
   const isToday = d === TODAY();
-  const total = ALL_IDS.length + 2;
+  const total = SECTIONS.length + 2;
   const pos = step === 'flow' ? 0 : step === 'mode' ? 1 : step === 'done' ? total : step + 2;
   const p = `${((pos / total) * 100).toFixed(1)}%`;
   const prevP = ui.ci.p || '0%';
   ui.ci.p = p;
   const top = `<div class="ci-top"><button class="icon-btn" data-act="ci-close" aria-label="Fechar">${I.close}</button>
-    <div class="grow">${isToday ? 'Check-in de hoje' : fmtLong(d)}</div><span style="width:44px"></span></div>
+    <div class="grow">${isToday ? 'Check-in de hoje' : fmtLong(d)}</div><span class="ci-count">${answered(e)}/${ALL_IDS.length}</span></div>
     <div class="pbar"><i style="width:${prevP}" data-w="${p}"></i></div>`;
   let body = '';
   let foot = '';
@@ -420,30 +518,34 @@ VIEWS.checkin = function viewCheckin() {
     body = `<div class="ci-kicker">Sangramento</div><div class="ci-q">${isToday ? 'Você teve sangramento hoje?' : 'Teve sangramento neste dia?'}</div>
       <div class="ci-help">Marque “Menstruação” já no 1º dia do fluxo — é ele que marca o início de cada ciclo.</div>
       <div class="opts">${opts.map(([v, l, s, icon, c]) => `<button class="opt big ${known && (e.flow || 'none') === v ? 'sel' : ''}" data-act="ci-flow" data-v="${v}"><span class="n ${c}">${icon}</span><span class="l">${l}<small class="muted">${s}</small></span></button>`).join('')}</div>`;
+    if (answered(e)) foot = `<button class="btn primary" data-act="ci-go" data-s="0">Ver sintomas ${I.right}</button>`;
   } else if (step === 'mode') {
     body = `<div class="ci-kicker">Seu dia</div><div class="ci-q">Como foi o seu dia?</div>
       <div class="ci-help">Registrar os dias tranquilos é tão importante quanto os difíceis: é a comparação entre as fases que revela o padrão.</div>
-      <div class="opts"><button class="opt big" data-act="ci-calm"><span class="n calm">${I.sun}</span><span class="l">Dia tranquilo<small class="muted">Nenhum sintoma — registra tudo como “Nenhuma”</small></span></button>
-      <button class="opt big" data-act="ci-sym"><span class="n sym">${I.cloud}</span><span class="l">Tive alguns sintomas<small class="muted">Responder item por item (24 toques rápidos)</small></span></button></div>`;
+      <div class="opts"><button class="opt big" data-act="ci-calm"><span class="n calm">${I.sun}</span><span class="l">Dia tranquilo<small class="muted">Nenhum sintoma — marca tudo como “Nenhuma” (dá para ajustar depois)</small></span></button>
+      <button class="opt big" data-act="ci-go" data-s="0"><span class="n sym">${I.cloud}</span><span class="l">Tive sintomas<small class="muted">5 telas rápidas, um toque por item</small></span></button></div>`;
     foot = `<button class="btn ghost" data-act="ci-back">${I.left} Voltar</button>`;
   } else if (step === 'done') {
     const tops = topSymptoms(e);
     const n = answered(e);
-    body = `<div class="ci-done"><div class="badge-ok"><svg viewBox="0 0 24 24" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></div>
-      <div class="ci-q">Check-in salvo!</div><div class="ci-help">Cada dia registrado deixa sua análise mais precisa.</div></div>
-      ${n < ALL_IDS.length ? `<button class="btn block" data-act="ci-resume">Responder ${ALL_IDS.length - n} pendente(s)</button>` : ''}
-      ${tops.length ? `<div class="section-title">Destaques · toque para ajustar</div><div class="sum-list">${tops.slice(0, 8).map((it) => `<button class="sum-item" data-act="ci-jump" data-i="${ALL_IDS.indexOf(it.id)}"><span class="n v${e.r[it.id]}">${e.r[it.id]}</span><span>${esc(it.short)}</span><small>${SCALE[e.r[it.id] - 1].label}</small></button>`).join('')}</div>` : '<p class="muted" style="text-align:center">Nenhum sintoma relevante. Que bom!</p>'}
+    const tags = e.tags || [];
+    body = `<div class="ci-done"><div class="badge-ok">${ui.ci.celebrate ? '<div class="confetti">' + Array.from({ length: 14 }, (_, i) => `<i style="--a:${i * 25.7}deg;--d:${(i % 3) * 60}ms;--c:var(--${['coral', 'tide', 'foam', 'sun', 'primary'][i % 5]})"></i>`).join('') + '</div>' : ''}<svg viewBox="0 0 24 24" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></div>
+      <div class="ci-q">${n >= ALL_IDS.length ? 'Check-in salvo!' : 'Quase lá!'}</div><div class="ci-help">${n >= ALL_IDS.length ? 'Cada dia registrado deixa sua análise mais precisa.' : `Faltam ${ALL_IDS.length - n} itens para completar o dia.`}</div></div>
+      ${n < ALL_IDS.length ? `<button class="btn primary block" data-act="ci-resume">Completar os ${ALL_IDS.length - n} itens</button>` : ''}
+      ${tops.length ? `<div class="section-title">Destaques do dia · toque para ajustar</div><div class="sum-list">${tops.slice(0, 6).map((it) => `<button class="sum-item" data-act="ci-go" data-s="${sectionIndexOf(it.id)}" data-dir="back"><span class="n v${e.r[it.id]}">${e.r[it.id]}</span><span>${esc(it.short)}</span><small>${SCALE[e.r[it.id] - 1].label}</small></button>`).join('')}</div>` : n ? '<p class="muted" style="text-align:center">Nenhum sintoma relevante hoje. Que bom!</p>' : ''}
       ${needsCrisis(e) ? crisisCard() : ''}
-      <label class="field"><span>Anotação (opcional)</span><textarea data-note="${d}" placeholder="Algo marcante? Remédios, eventos, sono…">${esc(e.note || '')}</textarea></label>`;
-    foot = '<button class="btn primary" data-act="ci-close">Concluir</button>';
+      <div class="section-title">O que mais aconteceu? <small style="text-transform:none;letter-spacing:0;font-weight:600">(opcional)</small></div>
+      <div class="chips factors">${FACTORS.map(([k, l]) => `<button class="chip ${tags.includes(k) ? 'on' : ''}" data-act="ci-tag" data-k="${k}">${l}</button>`).join('')}</div>
+      <label class="field" style="margin-top:16px"><span>Anotação (opcional)</span><textarea data-note="${d}" placeholder="Algo marcante? Remédios, eventos, sono…">${esc(e.note || '')}</textarea></label>`;
+    foot = `<button class="btn" data-act="ci-go" data-s="0" data-dir="back">${I.edit} Editar respostas</button><button class="btn primary" data-act="ci-close">Concluir</button>`;
   } else {
-    const id = ALL_IDS[step];
-    const it = itemById[id];
-    const cur = e.r?.[id];
-    body = `<div class="ci-kicker">${esc(sectionOf(id))} · ${step + 1} de ${ALL_IDS.length}</div>
-      <div class="ci-q">${esc(it.text)}</div><div class="ci-help">${it.domain === 'impair' ? 'Quanto isso interferiu?' : 'Com que intensidade?'}</div>
-      <div class="opts">${SCALE.map((s) => `<button class="opt ${cur === s.v ? 'sel' : ''}" data-act="ci-rate" data-v="${s.v}"><span class="n v${s.v}">${s.v}</span><span class="l">${s.label}</span></button>`).join('')}</div>`;
-    foot = `<button class="btn ghost" data-act="ci-back">${I.left} Voltar</button><button class="btn" data-act="ci-skip">Pular</button>`;
+    const sec = SECTIONS[step];
+    const last = step === SECTIONS.length - 1;
+    body = `<div class="ci-kicker">Etapa ${step + 1} de ${SECTIONS.length}</div><div class="ci-q">${esc(sec.title)}</div>
+      <div class="ci-help">${step === SECTIONS.length - 1 ? 'Quanto os problemas acima atrapalharam seu dia?' : 'Avalie como foi o dia todo.'} <span class="scale-legend">1 nenhuma · 2 mínima · 3 leve · 4 média · 5 forte · 6 extrema</span></div>
+      <div class="srows">${sec.ids.map((id) => scaleRow(id, e.r?.[id])).join('')}</div>
+      <button class="btn ghost block" data-act="ci-none" style="margin-top:6px">${I.check} Nada disso ${isToday ? 'hoje' : 'neste dia'}</button>`;
+    foot = `<button class="btn ghost" data-act="ci-back">${I.left}</button><button class="btn primary grow" data-act="ci-next" id="ci-next">${last ? 'Concluir' : 'Próximo'} ${I.right}</button>`;
   }
   return `<div class="ci">${top}<div class="ci-body ${dir}">${body}</div>${foot ? `<div class="ci-foot">${foot}</div>` : ''}</div>`;
 };
@@ -459,6 +561,7 @@ VIEWS.calendario = function viewCalendar() {
   const onsets = findOnsets(S.entries);
   const { set: predSet, starts: predStarts } = predictedSet(gridStart, gridEnd);
   const allStarts = [...onsets, ...predStarts].sort();
+  const ovSet = new Set(allStarts.slice(1).map((o) => addDays(o, -14)));
 
   let grid = WD1.map((w) => `<div class="cal-wd">${w}</div>`).join('');
   for (let i = 0; i < 42; i++) {
@@ -473,6 +576,7 @@ VIEWS.calendario = function viewCalendar() {
     else {
       if (e?.flow === 'S') cls.push('spot');
       if (predSet.has(d)) cls.push('pred');
+      if (ovSet.has(d)) cls.push('ov');
       const nx = allStarts.find((o) => o > d);
       const pv = [...onsets].reverse().find((o) => o <= d);
       if (nx && diffDays(d, nx) <= 7) cls.push('pre');
@@ -506,7 +610,7 @@ VIEWS.calendario = function viewCalendar() {
       <div class="cal-head"><button class="icon-btn" data-act="cal-prev" aria-label="Mês anterior">${I.left}</button><h2>${MONTHS[m - 1]} ${y}</h2><button class="icon-btn" data-act="cal-next" aria-label="Próximo mês">${I.right}</button></div>
       <div class="cal-grid ${anim}">${grid}</div>
       <div class="legend"><span><i class="lg-box" style="background:var(--coral)"></i>menstruação</span><span><i class="lg-box" style="outline:2px dashed var(--coral);outline-offset:-2px"></i>prevista</span>
-      <span><i class="lg-box" style="background:var(--tide-soft)"></i>semana pré</span><span><i class="lg-box" style="background:var(--foam-soft)"></i>semana pós</span>
+      <span><i class="lg-box" style="background:var(--tide-soft)"></i>semana pré</span><span><i class="lg-box" style="background:var(--foam-soft)"></i>semana pós</span><span><i class="lg-ov"></i>ovulação estimada</span>
       <span><i class="lg-line" style="--c:var(--s5)"></i>intensidade emocional</span></div>
     </div>
     <div class="card"><div class="card-head"><h2>Seus ciclos</h2></div>
@@ -559,7 +663,7 @@ VIEWS.padroes = function viewPatterns(params) {
   if (!res.onsets.length || days < 3) {
     return h + `<div class="card empty"><div class="art">${logoSVG(true)}</div><h2>Seus gráficos aparecem aqui</h2><p>Faça o check-in diário e marque a menstruação. Com alguns dias registrados você já vê as primeiras curvas.</p><a class="btn primary" href="#/checkin">${I.plus} Fazer check-in</a></div></div>`;
   }
-  const tabs = [['geral', 'Visão geral'], ['ciclos', 'Ciclos'], ['sintomas', 'Sintomas'], ['mapa', 'Mapa']];
+  const tabs = [['geral', 'Resumo'], ['ciclos', 'Ciclos'], ['sintomas', 'Sintomas'], ['mapa', 'Mapa']];
   h += `<div class="seg">${tabs.map(([k, l]) => `<button class="${ui.ptab === k ? 'on' : ''}" data-act="ptab" data-t="${k}">${l}</button>`).join('')}</div><div class="tab-pane">`;
   const analyzable = res.cycles.filter((c) => c.sufficient);
   const withData = res.cycles.filter((c) => c.coverage.pre + c.coverage.post > 0);
@@ -616,13 +720,147 @@ VIEWS.padroes = function viewPatterns(params) {
         <div class="dbars">${rank.map((r, i) => `<button class="dbar" style="--i:${i};text-align:left;width:100%" data-act="signal" data-s="i:${r.it.id}"><div class="dbar-head"><span>${esc(r.it.short)}</span><span class="badge ${r.d >= 1 ? 'ok' : ''} sm">${r.d >= 0 ? '+' : ''}${fmtNum(r.d)}</span></div>
         <div class="dbar-track"><i class="pre" style="--w:${wv(r.pre)}"></i><b>${fmtNum(r.pre)}</b></div><div class="dbar-track"><i class="post" style="--w:${wv(r.post)}"></i><b>${fmtNum(r.post)}</b></div></button>`).join('')}</div></div>`;
     }
+    h += factorCard();
   } else {
-    const from = addDays(today, -(ui.heat - 1));
-    h += `<div class="seg">${[[42, '6 semanas'], [90, '3 meses']].map(([v, l]) => `<button class="${ui.heat === v ? 'on' : ''}" data-act="heat" data-v="${v}">${l}</button>`).join('')}</div>
-      <div class="card"><h2>Mapa diário</h2><p class="muted" style="font-size:13px">Como o diário em papel: cada linha é um dia, cada coluna um item.</p>${heatmap(S.entries, from, today, res.onsets)}${HEAT_LEGEND}</div>`;
+    const sel = ui.mapCycle && res.onsets.includes(ui.mapCycle) ? [ui.mapCycle] : res.onsets;
+    h += `<div class="chip-scroll"><button class="chip ${sel.length > 1 || res.onsets.length === 1 && !ui.mapCycle ? 'on' : ''}" data-act="mapc" data-o="">Média dos ciclos</button>${[...res.onsets].reverse().map((o) => `<button class="chip ${ui.mapCycle === o ? 'on' : ''}" data-act="mapc" data-o="${o}">Ciclo de ${fmtShort(o)}</button>`).join('')}</div>
+      <div class="card"><h2>Mapa do ciclo</h2><p class="muted" style="font-size:13px">Cada linha é um grupo de sintomas; cada quadrado, um dia do ciclo. Quanto mais forte a cor, mais intenso. Toque num quadrado para ver o valor.</p>${cycleMap(S.entries, sel)}${CMAP_LEGEND}</div>
+      <a class="card flat row" href="#/relatorio" style="text-decoration:none;color:inherit">${sized(I.file, 22)}<span class="grow"><b>Diário completo, dia a dia</b><br><small class="muted">Está no relatório para consulta</small></span>${chev}</a>`;
   }
   return h + '</div></div>';
 };
+
+function factorCard() {
+  const core = signalFn(S.entries, 'core');
+  const rows = FACTORS.map(([k, l]) => {
+    const on = [], off = [];
+    for (const [d, e] of Object.entries(S.entries)) {
+      const v = core(d);
+      if (v == null) continue;
+      ((e.tags || []).includes(k) ? on : off).push(v);
+    }
+    return { k, l, n: on.length, on: mean(on), off: mean(off) };
+  }).filter((f) => f.n >= 3 && f.off != null).map((f) => ({ ...f, d: f.on - f.off })).sort((a, b) => Math.abs(b.d) - Math.abs(a.d)).slice(0, 6);
+  if (!rows.length) return `<div class="card"><h2>O que influencia seus sintomas</h2><p class="muted" style="margin:0">Marque os <b>fatores do dia</b> no fim do check-in (sono, cafeína, estresse, exercício…). Com 3 dias ou mais de cada, mostramos aqui o que costuma piorar ou aliviar seus sintomas emocionais.</p></div>`;
+  const max = Math.max(0.5, ...rows.map((r) => Math.abs(r.d)));
+  return `<div class="card"><h2>O que influencia seus sintomas</h2><p class="muted" style="font-size:13px">Média dos sintomas emocionais centrais nos dias <b>com</b> cada fator, comparada aos dias sem ele.</p>
+    <div class="fx">${rows.map((r, i) => `<div class="fx-row" style="--i:${i}"><span class="fx-l">${esc(r.l)}<small>${r.n} dias</small></span>
+      <div class="fx-track"><i class="${r.d >= 0 ? 'up' : 'down'}" style="--w:${((Math.abs(r.d) / max) * 50).toFixed(1)}%"></i></div>
+      <b class="${r.d >= 0.25 ? 'worse' : r.d <= -0.25 ? 'better' : ''}">${r.d >= 0 ? '+' : '−'}${fmtNum(Math.abs(r.d))}</b></div>`).join('')}</div>
+    <div class="legend"><span><i class="lg-box" style="background:var(--coral)"></i>dias piores</span><span><i class="lg-box" style="background:var(--foam)"></i>dias melhores</span><span>associação, não causa</span></div></div>`;
+}
+
+// ------------------------------------------------------------------ CAIXA SOS
+const DEFAULT_PLAN = ['Beber um copo de água', 'Caminhar 10 minutos ao ar livre', 'Tomar um banho morno', 'Mandar mensagem para alguém de confiança', 'Comer algo nutritivo', 'Deitar e ouvir uma música calma'];
+const GROUND = [[5, 'coisas que você consegue ver'], [4, 'coisas que você pode tocar'], [3, 'sons que você ouve agora'], [2, 'cheiros que você sente'], [1, 'coisa boa sobre você']];
+const BREATH = [['Inspire', 4, 'in'], ['Segure', 4, 'hold'], ['Expire', 6, 'out']];
+let breathT = null;
+function groundStep(i) {
+  if (i >= GROUND.length) return `<div class="g-step" style="--i:0"><div class="g-done">${I.check}</div><p><b>Muito bem.</b> Respire fundo mais uma vez e note como está agora.</p><button class="btn block" data-act="ground" data-i="0">Recomeçar</button></div>`;
+  const [n, t] = GROUND[i];
+  return `<div class="g-step"><div class="g-dots">${GROUND.map((_, k) => `<i class="${k < i ? 'done' : k === i ? 'on' : ''}"></i>`).join('')}</div>
+    <div class="g-num">${n}</div><p>Encontre <b>${n} ${t}</b>. Diga mentalmente o nome de cada uma.</p>
+    <button class="btn primary block" data-act="ground" data-i="${i + 1}">${i === GROUND.length - 1 ? 'Concluir' : 'Próximo'}</button></div>`;
+}
+VIEWS.sos = function viewSOS() {
+  const plan = S.settings.sosPlan?.length ? S.settings.sosPlan : DEFAULT_PLAN;
+  return `<div class="view stagger">${subHead('Caixa SOS', ui.sosFrom || 'hoje')}
+    <p class="muted" style="margin:-4px 0 14px">Ferramentas rápidas para quando tudo pesar. Elas ajudam a atravessar o momento — não substituem acompanhamento profissional.</p>
+    <div class="card breath-card"><h2>Respiração guiada</h2><p class="muted" style="font-size:13px;margin:0">Inspire 4 s · segure 4 s · expire 6 s. Repita por 1 a 2 minutos.</p>
+      <div class="breath" id="breath"><span class="b-wave"></span><span class="b-wave w2"></span><div class="b-core"><b id="b-txt">Pronta?</b><small id="b-sub"></small></div></div>
+      <button class="btn primary block" data-act="breath" id="b-btn">Começar</button></div>
+    <div class="card"><h2>Aterramento 5-4-3-2-1</h2><p class="muted" style="font-size:13px">Traz a atenção de volta ao presente pelos sentidos.</p><div id="ground">${groundStep(0)}</div></div>
+    <div class="card"><div class="row" style="margin-bottom:6px"><h2 class="grow" style="margin:0">Meu plano de autocuidado</h2><button class="btn sm" data-act="plan-edit">Editar</button></div>
+      <p class="muted" style="font-size:13px">Toque para marcar o que já fez.</p>
+      <ul class="plan">${plan.map((p, i) => `<li style="--i:${i}"><button data-act="plan-tick"><i>${I.check}</i><span>${esc(p)}</span></button></li>`).join('')}</ul></div>
+    ${crisisCard('Se for uma crise')}</div>`;
+};
+function breathStop() {
+  clearTimeout(breathT);
+  breathT = null;
+  const b = document.getElementById('breath');
+  if (!b) return;
+  b.dataset.ph = '';
+  b.style.setProperty('--d', '.8s');
+  document.getElementById('b-txt').textContent = 'Pronta?';
+  document.getElementById('b-sub').textContent = '';
+  document.getElementById('b-btn').textContent = 'Começar';
+}
+function breathRun(i = 0) {
+  const b = document.getElementById('breath');
+  if (!b) { breathT = null; return; }
+  const [t, sec, ph] = BREATH[i];
+  b.style.setProperty('--d', `${sec}s`);
+  b.dataset.ph = ph;
+  document.getElementById('b-txt').textContent = t;
+  const sub = document.getElementById('b-sub');
+  let left = sec;
+  sub.textContent = left;
+  const tick = () => {
+    left -= 1;
+    if (!document.getElementById('breath')) return;
+    if (left > 0) { sub.textContent = left; breathT = setTimeout(tick, 1000); } else { haptic(12); breathRun((i + 1) % BREATH.length); }
+  };
+  breathT = setTimeout(tick, 1000);
+}
+
+// ------------------------------------------------------------------ PIN
+const UNLOCK = 'lunea-unlocked';
+async function sha(v) {
+  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`lunea:${v}`));
+  return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+function closeLock(el) { el.classList.add('out'); setTimeout(() => el.remove(), 380); }
+function pinPad(title, sub, onDone, extra = '') {
+  document.querySelector('.lock')?.remove();
+  const el = document.createElement('div');
+  el.className = 'lock';
+  el.innerHTML = `<div class="lock-in"><div class="lock-logo">${logoSVG(true)}</div><h2>${title}</h2><p>${sub}</p><div class="pin-dots">${'<i></i>'.repeat(4)}</div>
+    <div class="pad">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'].map((k) => (k ? `<button data-k="${k}" aria-label="${k === 'del' ? 'Apagar' : k}">${k === 'del' ? I.left : k}</button>` : '<span></span>')).join('')}</div>
+    <div class="lock-extra">${extra}</div></div>`;
+  let v = '';
+  let busy = false;
+  const dotsBox = el.querySelector('.pin-dots');
+  const paint = () => dotsBox.querySelectorAll('i').forEach((d, i) => d.classList.toggle('on', i < v.length));
+  el.addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-k]');
+    if (!b || busy) return;
+    haptic();
+    if (b.dataset.k === 'del') v = v.slice(0, -1); else if (v.length < 4) v += b.dataset.k;
+    paint();
+    if (v.length < 4) return;
+    busy = true;
+    const r = await onDone(v, el);
+    if (r === false) {
+      dotsBox.classList.remove('shake'); void dotsBox.offsetWidth; dotsBox.classList.add('shake');
+      haptic(60);
+    }
+    if (r !== true) setTimeout(() => { v = ''; paint(); busy = false; }, r === false ? 420 : 150);
+  });
+  document.body.appendChild(el);
+  return el;
+}
+function lockScreen() {
+  if (!S.settings.pin || sessionStorage.getItem(UNLOCK) || document.querySelector('.lock')) return;
+  const el = pinPad('Lúnea está bloqueado', 'Digite seu PIN de 4 dígitos', async (v, box) => {
+    if (await sha(v) !== S.settings.pin) return false;
+    sessionStorage.setItem(UNLOCK, '1');
+    closeLock(box);
+    return true;
+  }, '<button class="btn ghost sm" data-forgot>Esqueci o PIN</button>');
+  el.querySelector('[data-forgot]').addEventListener('click', async () => {
+    const ok = await confirmSheet({ title: 'Esqueceu o PIN?', body: 'Por segurança, a única saída é <b>apagar todos os dados</b> deste aparelho. Se tiver um backup, você poderá restaurá-lo depois.', ok: 'Apagar e recomeçar', danger: true });
+    if (!ok) return;
+    localStorage.removeItem(KEY);
+    sessionStorage.removeItem(UNLOCK);
+    location.reload();
+  });
+}
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenAt = Date.now();
+  else if (S.settings.pin && hiddenAt && Date.now() - hiddenAt > 60000) { sessionStorage.removeItem(UNLOCK); lockScreen(); }
+});
 
 // ------------------------------------------------------------------ MAIS
 function li(href, icon, cls, title, sub = '', act = '') {
@@ -644,12 +882,14 @@ VIEWS.mais = function viewMore() {
     <div class="list">
       ${li('#/relatorio', I.file, 'qi-primary', 'Relatório para consulta', 'Resumo para levar ao médico (PDF)')}
       ${li('#/tratamentos', I.pill, 'qi-sun', 'Tratamentos', tr ? plural(tr, 'tratamento registrado', 'tratamentos registrados') : 'Compare ciclos antes e depois')}
+      ${li('#/sos', I.life, 'qi-sos', 'Caixa SOS', 'Respiração, aterramento e plano de autocuidado')}
       ${li('#/aprender', I.book, 'qi-tide', 'Aprender', 'TDPM, critérios e tratamentos')}
     </div>
     <div class="section-title">Preferências</div>
     <div class="list">
       ${li('#/ajustes', I.gear, 'qi-primary', 'Ciclo e perfil', `Ciclo de ${S.settings.cycleLen} dias · menstruação de ${S.settings.periodLen}`)}
       <label><i class="ic qi-tide">${I.bell}</i><span class="t">Lembrete diário<small class="muted">Aviso ao abrir o app depois deste horário</small></span><input type="time" value="${esc(S.settings.reminder || '')}" data-set="reminder"></label>
+      ${li('', I.lock, 'qi-sun', 'Bloqueio com PIN', S.settings.pin ? 'Ativado · toque para desativar' : 'Peça um código ao abrir o app', 'data-act="pin"')}
       <label><i class="ic qi-foam">${I.moon}</i><span class="t">Aparência</span><select data-set="theme">${[['auto', 'Automática'], ['light', 'Clara'], ['dark', 'Escura']].map(([v, l]) => `<option value="${v}" ${S.settings.theme === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       ${standalone ? '' : installEvt ? li('', I.mobile, 'qi-coral', 'Instalar o app', 'Adicionar à tela inicial', 'data-act="install"') : li('', I.mobile, 'qi-coral', 'Instalar o app', isIOS ? 'Safari: Compartilhar → Adicionar à Tela de Início' : 'Use offline, como um app', 'data-act="install-help"')}
     </div>
@@ -665,7 +905,7 @@ VIEWS.mais = function viewMore() {
     <div class="section-title">Ajuda</div>
     ${crisisCard('Precisa de ajuda agora?')}
     <div class="card flat"><div class="row" style="align-items:flex-start"><div style="width:44px;height:44px;border-radius:14px;overflow:hidden;flex:none">${logoSVG()}</div>
-      <div><b>Entremarés</b> <small>versão ${VERSION}</small><p style="font-size:13px;margin:4px 0 0" class="muted">Seus dados ficam só neste aparelho. O app organiza o autorregistro (DRSP + C-PASS) e <b>não substitui</b> a avaliação de um profissional de saúde.</p></div></div></div>
+      <div><b>Lúnea</b> <small>versão ${VERSION}</small><p style="font-size:13px;margin:4px 0 0" class="muted">Seus dados ficam só neste aparelho. O app organiza o autorregistro (DRSP + C-PASS) e <b>não substitui</b> a avaliação de um profissional de saúde.</p></div></div></div>
   </div>`;
 };
 
@@ -722,7 +962,7 @@ VIEWS.relatorio = function viewReport() {
   const lens = cycleLengths(res.onsets);
   const analyzable = res.cycles.filter((c) => c.sufficient);
   let h = `<div class="view">${subHead('Relatório', 'padroes', '<button class="btn primary sm no-print" data-act="print">Imprimir / PDF</button>')}<div class="report">
-  <div class="card"><div class="row" style="margin-bottom:10px"><div style="width:40px;height:40px;border-radius:12px;overflow:hidden;flex:none">${logoSVG()}</div><div><b>Entremarés</b><br><small>Registro diário de sintomas pré-menstruais (DRSP)</small></div></div>
+  <div class="card"><div class="row" style="margin-bottom:10px"><div style="width:40px;height:40px;border-radius:12px;overflow:hidden;flex:none">${logoSVG()}</div><div><b>Lúnea</b><br><small>Registro diário de sintomas pré-menstruais (DRSP)</small></div></div>
     <p>${S.settings.name ? `<b>${esc(S.settings.name)}</b> · ` : ''}Gerado em ${fmtDate(today)}${dates.length ? ` · Período: ${fmtFull(dates[0])} a ${fmtFull(dates[dates.length - 1])}` : ''}</p>
     <p style="margin:0"><small>${Object.values(S.entries).filter((x) => answered(x) > 0).length} dias com registro · ${res.onsets.length} início(s) de menstruação${lens.length ? ` · ciclo médio ${Math.round(mean(lens))} dias (${Math.min(...lens)}–${Math.max(...lens)})` : ''}</small></p></div>
   <div class="status-hero ${TONE[st.tone] || 'info'}"><span class="tag">Resultado C-PASS</span><h2>${esc(st.title)}</h2><p>${esc(st.body)}</p>
@@ -771,7 +1011,7 @@ VIEWS.onboarding = function viewOnboarding() {
   const back = step > 0 ? `<button class="btn ghost" data-act="ob-back" aria-label="Voltar">${I.left}</button>` : '';
   let body = '', foot = '';
   if (step === 0) {
-    body = `<div class="ob-logo">${logoSVG(true)}</div><h1>Entremarés</h1>
+    body = `<div class="ob-logo">${logoSVG(true)}</div><h1>Lúnea</h1>
       <p class="lead">Entenda como seu humor e seu corpo mudam ao longo do ciclo menstrual — e descubra se existe um padrão pré-menstrual.</p>`;
     foot = '<button class="btn primary grow" data-act="ob-next">Começar</button>';
   } else if (step === 1) {
@@ -815,14 +1055,14 @@ function exportCSV() {
     rows.push([d, e.flow === 'M' ? 'M' : e.flow === 'S' ? 'S' : '', ...ALL_IDS.map((id) => e.r?.[id] ?? ''), e.note || '']);
   }
   const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\r\n');
-  downloadFile(`entremares-${TODAY()}.csv`, '﻿' + csv, 'text/csv;charset=utf-8');
+  downloadFile(`lunea-${TODAY()}.csv`, '﻿' + csv, 'text/csv;charset=utf-8');
 }
 function applyTheme() {
   const t = S.settings.theme;
   if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
   else delete document.documentElement.dataset.theme;
   const dark = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0e1420' : '#f6f3ee');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0f0e1d' : '#f7f5fb');
 }
 function finishOnboarding() {
   S.settings.onboarded = true;
@@ -842,48 +1082,105 @@ const actions = {
     save();
     haptic();
     el.parentElement.querySelectorAll('.opt').forEach((o) => o.classList.toggle('sel', o === el));
-    setTimeout(() => ciGo(nextAfterFlow()), 220);
+    setTimeout(() => ciGo(nextAfterFlow()), 240);
   },
   'ci-calm': () => {
     const e = getEntry(ui.ci.d);
     for (const id of ALL_IDS) if (typeof e.r[id] !== 'number') e.r[id] = 1;
     save();
     haptic(15);
+    ui.ci.celebrate = true;
     ciGo('done');
   },
-  'ci-sym': () => ciGo(0),
-  'ci-rate': (el) => {
-    const step = ui.ci.step;
+  'ci-go': (el) => { ui.ci.fix = false; ciGo(Number(el.dataset.s), el.dataset.dir || 'fwd'); },
+  'ci-set': (el) => {
+    const id = Number(el.dataset.id), v = Number(el.dataset.v);
     const e = getEntry(ui.ci.d);
-    e.r[ALL_IDS[step]] = Number(el.dataset.v);
+    e.r[id] = v;
     save();
     haptic();
-    el.parentElement.querySelectorAll('.opt').forEach((o) => o.classList.toggle('sel', o === el));
-    setTimeout(() => {
-      if (!ui.ci || ui.ci.step !== step) return;
-      if (ui.ci.ret === 'done') { ui.ci.ret = null; ciGo('done'); return; }
-      ciGo(step < ALL_IDS.length - 1 ? step + 1 : 'done');
-    }, 230);
+    const row = el.closest('.srow');
+    row.classList.add('done');
+    row.querySelectorAll('.d6').forEach((b) => { const on = b === el; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
+    row.querySelector('.lbl').textContent = SCALE[v - 1].label;
+    const c = document.querySelector('.ci-count');
+    if (c) c.textContent = `${answered(e)}/${ALL_IDS.length}`;
+    const sec = SECTIONS[ui.ci.step];
+    if (sec && sec.ids.every((x) => typeof e.r[x] === 'number')) document.getElementById('ci-next')?.classList.add('ready');
   },
-  'ci-skip': () => { const s = ui.ci.step; ciGo(s < ALL_IDS.length - 1 ? s + 1 : 'done'); },
+  'ci-none': () => {
+    const e = getEntry(ui.ci.d);
+    for (const id of SECTIONS[ui.ci.step].ids) if (typeof e.r[id] !== 'number') e.r[id] = 1;
+    save();
+    haptic();
+    actions['ci-next']();
+  },
+  'ci-next': () => {
+    const s = ui.ci.step;
+    if (ui.ci.fix) {
+      const e = S.entries[ui.ci.d];
+      const miss = SECTIONS.findIndex((sec) => sec.ids.some((x) => typeof e?.r?.[x] !== 'number'));
+      ciGo(miss >= 0 ? miss : 'done');
+      return;
+    }
+    ciGo(s < SECTIONS.length - 1 ? s + 1 : 'done');
+  },
   'ci-back': () => {
     const s = ui.ci.step;
-    ui.ci.ret = null;
     if (s === 'mode') ciGo('flow', 'back');
-    else if (s === 0) ciGo(answered(S.entries[ui.ci.d]) > 1 ? 'flow' : 'mode', 'back');
+    else if (s === 0) ciGo(answered(S.entries[ui.ci.d]) > 0 && S.entries[ui.ci.d].flowSet ? 'flow' : 'mode', 'back');
     else if (typeof s === 'number') ciGo(s - 1, 'back');
   },
-  'ci-jump': (el) => { ui.ci.ret = 'done'; ciGo(Number(el.dataset.i), 'back'); },
-  'ci-resume': () => ciGo(firstUnanswered(S.entries[ui.ci.d])),
+  'ci-resume': () => { ui.ci.fix = true; ciGo(sectionIndexOf(ALL_IDS[firstUnanswered(S.entries[ui.ci.d])])); },
+  'ci-tag': (el) => {
+    const e = getEntry(ui.ci.d);
+    const k = el.dataset.k;
+    e.tags = (e.tags || []).includes(k) ? e.tags.filter((x) => x !== k) : [...(e.tags || []), k];
+    save();
+    haptic();
+    el.classList.toggle('on');
+  },
   'cal-prev': () => { const [y, m] = ui.calMonth.split('-').map(Number); ui.calMonth = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7); ui.calAnim = 'prev'; refresh(); },
   'cal-next': () => { const [y, m] = ui.calMonth.split('-').map(Number); ui.calMonth = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7); ui.calAnim = 'next'; refresh(); },
   'cal-today': () => { const t = TODAY().slice(0, 7); if (t !== ui.calMonth) { ui.calAnim = t > ui.calMonth ? 'next' : 'prev'; ui.calMonth = t; refresh(); } },
   ptab: (el) => { ui.ptab = el.dataset.t; history.replaceState(null, '', `#/padroes?t=${ui.ptab}`); refresh(); },
   signal: (el) => { ui.signal = el.dataset.s; refresh(); },
   heat: (el) => { ui.heat = Number(el.dataset.v); refresh(); },
+  breath: () => { if (breathT) breathStop(); else { document.getElementById('b-btn').textContent = 'Parar'; breathRun(0); } },
+  ground: (el) => { const g = document.getElementById('ground'); g.innerHTML = groundStep(Number(el.dataset.i)); haptic(); },
+  'plan-tick': (el) => { el.parentElement.classList.toggle('done'); haptic(); },
+  'plan-edit': () => {
+    const plan = S.settings.sosPlan?.length ? S.settings.sosPlan : DEFAULT_PLAN;
+    const sc = openSheet(`<h2>Meu plano de autocuidado</h2><p class="sub">Uma ação por linha. Pense no que costuma ajudar você nos dias difíceis.</p>
+      <textarea id="plan-txt" rows="8" style="width:100%;margin:12px 0">${esc(plan.join('\n'))}</textarea><button class="btn primary block" id="plan-save">Salvar</button>`);
+    sc.querySelector('#plan-save').addEventListener('click', () => {
+      S.settings.sosPlan = sc.querySelector('#plan-txt').value.split('\n').map((x) => x.trim()).filter(Boolean).slice(0, 12);
+      save(); closeSheet(); toast('Plano salvo'); refresh();
+    });
+  },
+  pin: async () => {
+    if (S.settings.pin) {
+      if (await confirmSheet({ title: 'Desativar o PIN?', body: 'O app voltará a abrir sem pedir código.', ok: 'Desativar' })) { S.settings.pin = ''; save(); toast('PIN desativado'); refresh(); }
+      return;
+    }
+    let first = null;
+    const el = pinPad('Crie um PIN', 'Escolha 4 dígitos para proteger seus registros.', async (v, box) => {
+      if (!first) { first = v; box.querySelector('h2').textContent = 'Confirme o PIN'; box.querySelector('p').textContent = 'Digite os mesmos 4 dígitos.'; return 'next'; }
+      if (v !== first) { first = null; box.querySelector('h2').textContent = 'Não conferiu — crie de novo'; box.querySelector('p').textContent = 'Escolha 4 dígitos.'; return false; }
+      S.settings.pin = await sha(v);
+      save();
+      sessionStorage.setItem(UNLOCK, '1');
+      closeLock(box);
+      toast('PIN ativado');
+      refresh();
+      return true;
+    }, '<button class="btn ghost sm" data-cancel>Cancelar</button>');
+    el.querySelector('[data-cancel]').addEventListener('click', () => closeLock(el));
+  },
+  mapc: (el) => { ui.mapCycle = el.dataset.o; refresh(); },
   print: () => window.print(),
   csv: () => { exportCSV(); toast('Planilha exportada'); },
-  backup: () => { downloadFile(`entremares-backup-${TODAY()}.json`, JSON.stringify({ app: 'entremares', version: 1, ...S }, null, 2), 'application/json'); toast('Backup salvo'); },
+  backup: () => { downloadFile(`lunea-backup-${TODAY()}.json`, JSON.stringify({ app: 'lunea', version: 1, ...S }, null, 2), 'application/json'); toast('Backup salvo'); },
   restore: () => document.getElementById('restore-file')?.click(),
   demo: async () => {
     if (Object.keys(S.entries).length && !S.settings.demo) {
@@ -909,7 +1206,7 @@ const actions = {
     draw();
   },
   install: async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; refresh(); },
-  'install-help': () => openSheet(`<h2>Instalar o Entremarés</h2><div class="sub">Funciona offline, direto da tela inicial.</div>
+  'install-help': () => openSheet(`<h2>Instalar o Lúnea</h2><div class="sub">Funciona offline, direto da tela inicial.</div>
     <div class="feat"><i class="qi-primary">${I.mobile}</i><div><b>iPhone (Safari)</b><span>Toque em Compartilhar e depois em “Adicionar à Tela de Início”.</span></div></div>
     <div class="feat"><i class="qi-foam">${I.mobile}</i><div><b>Android (Chrome)</b><span>Toque no menu ⋮ e em “Instalar app” ou “Adicionar à tela inicial”.</span></div></div>`),
   'save-settings': () => {
@@ -960,6 +1257,8 @@ const actions = {
 };
 
 document.addEventListener('click', (ev) => {
+  const tip = ev.target.closest('[data-tip]');
+  if (tip) { showTip(tip); return; }
   const el = ev.target.closest('[data-act]');
   if (!el) return;
   const fn = actions[el.dataset.act];
@@ -1000,11 +1299,19 @@ document.addEventListener('change', (ev) => {
     t.value = '';
   }
 });
+document.addEventListener('pointerdown', (ev) => {
+  const b = ev.target.closest('.btn, .quick a, .quick button, .list a, .list button, .plan button, .checkin-cta');
+  if (!b || reduceMotion()) return;
+  const r = b.getBoundingClientRect();
+  const size = Math.max(r.width, r.height) * 2;
+  const sp = document.createElement('span');
+  sp.className = 'rpl';
+  sp.style.cssText = `width:${size}px;height:${size}px;left:${ev.clientX - r.left - size / 2}px;top:${ev.clientY - r.top - size / 2}px`;
+  b.appendChild(sp);
+  setTimeout(() => sp.remove(), 600);
+});
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape') closeSheet();
-  if (ui.route === 'checkin' && ui.ci && typeof ui.ci.step === 'number' && /^[1-6]$/.test(ev.key) && !/textarea|input/i.test(ev.target.tagName)) {
-    document.querySelector(`[data-act="ci-rate"][data-v="${ev.key}"]`)?.click();
-  }
 });
 window.addEventListener('hashchange', onRoute);
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; });
@@ -1017,6 +1324,7 @@ applyTheme();
   ui.route = S.settings.onboarded ? r.name : 'onboarding';
   if (S.settings.onboarded && r.name === 'checkin') startCheckin(r.params.d || TODAY());
   draw();
+  lockScreen();
 }
 if (S.settings.onboarded && S.settings.reminder) {
   const [hh, mm] = S.settings.reminder.split(':').map(Number);

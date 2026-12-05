@@ -19,7 +19,7 @@ export const ARTICLES = [
     id: 'registro', tag: 'Por que registrar', title: 'Por que todo dia — até nos dias bons?', lead: 'A memória engana; o registro diário, não.',
     html: `<p>Num estudo brasileiro com 127 mulheres, um questionário retrospectivo (PSST) classificou <strong>34,6%</strong> como TDPM, mas o registro diário por dois ciclos (DRSP) confirmou apenas <strong>3,9%</strong>. Os dias sem sintomas são justamente o que mostra a diferença entre as fases.</p>
     <div class="stat-row"><div><b>7,7%</b><span>diagnóstico sem registro diário</span></div><div><b>3,2%</b><span>confirmado prospectivamente</span></div><div><b>1,6%</b><span>em amostras comunitárias</span></div></div>
-    <p>O mesmo estudo mostrou que mais da metade das participantes abandonou o diário em papel antes de dois ciclos. Por isso o check-in do Entremarés leva menos de 1 minuto.</p>
+    <p>O mesmo estudo mostrou que mais da metade das participantes abandonou o diário em papel antes de dois ciclos. Por isso o check-in do Lúnea leva menos de 1 minuto.</p>
     <p class="ref">Henz A et al. Rev Bras Ginecol Obstet. 2018;40(1):20–25. · Reilly TJ et al. J Affect Disord. 2024;349:534–540.</p>`,
   },
   {

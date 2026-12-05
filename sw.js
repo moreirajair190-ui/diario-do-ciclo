@@ -1,5 +1,5 @@
 // Service worker: rede primeiro (recebe atualizações) com cópia em cache para funcionar offline.
-const CACHE = 'entremares-v3';
+const CACHE = 'lunea-v4';
 const ASSETS = [
   './', 'index.html', 'manifest.webmanifest', 'styles.css',
   'app.js', 'data.js', 'cpass.js', 'charts.js', 'learn.js', 'demo.js',

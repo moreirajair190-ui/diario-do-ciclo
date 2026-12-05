@@ -1,6 +1,6 @@
 // Gera dados fictícios para demonstração (3 ciclos com padrão compatível com TDPM).
-import { addDays, diffDays } from './cpass.js';
-import { ALL_IDS } from './data.js';
+import { addDays, diffDays } from './cpass.js?v=4';
+import { ALL_IDS } from './data.js?v=4';
 
 function rng(seed) {
   let s = seed >>> 0;
@@ -50,7 +50,13 @@ export function makeDemo(today, profile = 'pmdd', seed = 7) {
       if (id >= 22) v = 1 + Math.round(5 * Math.min(1, base + lvl * 0.9) + (rand() - 0.5));
       r[id] = Math.max(1, Math.min(6, v));
     }
-    entries[cur] = { flow, r, note: '' };
+    const tags = [];
+    const hi = lvl > 0.4;
+    if (rand() < (hi ? 0.6 : 0.12)) tags.push('sono_ruim');
+    if (rand() < (hi ? 0.5 : 0.15)) tags.push('estresse');
+    if (rand() < (hi ? 0.45 : 0.3)) tags.push('cafeina');
+    if (rand() < (hi ? 0.1 : 0.35)) tags.push('exercicio');
+    entries[cur] = { flow, r, note: '', tags };
   }
   return entries;
 }

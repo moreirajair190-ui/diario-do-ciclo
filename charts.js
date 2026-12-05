@@ -1,6 +1,6 @@
 // Gráficos em SVG/HTML, sem dependências externas.
-import { PRE_DAYS, POST_DAYS, dateForCycleDay, addDays, cycleDayFrom, parseISO } from './cpass.js';
-import { ITEMS, ALL_IDS, itemById } from './data.js';
+import { PRE_DAYS, POST_DAYS, dateForCycleDay, addDays, cycleDayFrom, parseISO } from './cpass.js?v=4';
+import { ITEMS, ALL_IDS, itemById, DOMAINS } from './data.js?v=4';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export function fmtShort(iso) {
@@ -141,7 +141,8 @@ export function profileChart(profile) {
   }
   const peak = profile.filter((p) => p.mean != null).sort((a, b) => b.mean - a.mean)[0];
   if (peak) s += `<circle cx="${xOf(peak.cd)}" cy="${y(peak.mean)}" r="5" fill="var(--primary)" stroke="var(--surface)" stroke-width="2.5" class="pop"/>`;
-  return s + '</svg>';
+  s += scrubLayer(profile.filter((p) => p.mean != null).map((p) => [xOf(p.cd), y(p.mean), `Dia ${p.cd > 0 ? p.cd : p.cd}`, p.mean]), T, H - B);
+  return s.replace('<svg class="chart"', `<svg class="chart scrub"`) + '</svg>';
 }
 
 // Sobreposição de ciclos (cada ciclo uma linha; média em destaque)
@@ -158,7 +159,9 @@ export function overlayChart(onsets, valueFn) {
   });
   const avg = averageProfile(onsets, valueFn).map((p) => ({ x: xOf(p.cd), y: p.mean == null ? null : y(p.mean) }));
   for (const seg of smoothSegments(avg)) s += `<path d="${seg.d}" fill="none" stroke="var(--tide)" stroke-width="3.2" stroke-linecap="round" class="draw slow" pathLength="1"/>`;
-  return s + '</svg>';
+  const am = averageProfile(onsets, valueFn).filter((p) => p.mean != null);
+  s += scrubLayer(am.map((p) => [xOf(p.cd), y(p.mean), `Dia ${p.cd} · média`, p.mean]), T, H - B);
+  return s.replace('<svg class="chart"', `<svg class="chart scrub"`) + '</svg>';
 }
 
 // ---------- barras pré × pós por domínio ----------
@@ -230,3 +233,34 @@ export function cycleRing(cd, len, periodLen = 5) {
   }
   return s + '</svg>';
 }
+
+// Camada de "toque para ver o valor" (lida por app.js)
+function scrubLayer(pts, top, bottom) {
+  const data = esc(JSON.stringify(pts.map(([x, y, l, v]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10, l, Math.round(v * 10) / 10])));
+  return `<g class="scrub-g" data-pts="${data}" style="opacity:0"><line class="scrub-line" x1="0" x2="0" y1="${top}" y2="${bottom}"/><circle class="scrub-dot" r="5.5"/>
+    <g class="scrub-tip"><rect rx="8" height="34" width="86" x="-43" y="-46"/><text class="t1" y="-32" text-anchor="middle"></text><text class="t2" y="-18" text-anchor="middle"></text></g></g>`;
+}
+
+// ---------- mapa do ciclo: grupos de sintomas × dia do ciclo ----------
+const SHORT = { lab: 'Labilidade', irr: 'Irritação', dep: 'Tristeza', anx: 'Ansiedade', int: 'Interesse', conc: 'Concentração', leth: 'Energia', app: 'Apetite', sleep: 'Sono', over: 'Sobrecarga', phys: 'Físicos' };
+const MAP_DAYS = [];
+for (let cd = -10; cd <= 12; cd++) if (cd !== 0) MAP_DAYS.push(cd);
+export function cycleMap(entries, onsets) {
+  const fmt = (v) => v.toFixed(1).replace('.', ',');
+  let h = `<div class="cmap" style="--cols:${MAP_DAYS.length}"><div class="cm-lbl"></div>`;
+  h += MAP_DAYS.map((cd) => `<div class="cm-band ${cd < 0 ? 'pre' : cd <= 5 ? 'men' : cd <= 10 ? 'post' : ''}"></div>`).join('');
+  DOMAINS.forEach((d, r) => {
+    const fn = signalFn(entries, 'd:' + d.key);
+    h += `<div class="cm-lbl">${SHORT[d.key]}${d.core ? '<i></i>' : ''}</div>`;
+    MAP_DAYS.forEach((cd, c) => {
+      const vals = onsets.map((o) => fn(dateForCycleDay(o, cd))).filter((v) => v != null);
+      const m = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+      const cls = m == null ? 'h0' : `h${Math.min(6, Math.max(1, Math.round(m)))}`;
+      h += `<button class="cm-c ${cls}" style="--r:${r};--c:${c}" data-tip="${esc(SHORT[d.key])} · dia ${cd}: ${m == null ? 'sem registro' : fmt(m)}"></button>`;
+    });
+  });
+  h += '<div class="cm-lbl"></div>' + MAP_DAYS.map((cd) => `<div class="cm-x">${[-10, -7, -1, 1, 4, 10].includes(cd) ? cd : ''}</div>`).join('');
+  return h + '</div>';
+}
+export const CMAP_LEGEND = `<div class="legend"><span><i class="lg-box" style="background:var(--tide)"></i>semana pré</span><span><i class="lg-box" style="background:var(--coral)"></i>menstruação</span><span><i class="lg-box" style="background:var(--foam)"></i>semana pós</span></div>
+<div class="legend scale-bar"><span>nenhuma</span>${[1, 2, 3, 4, 5, 6].map((v) => `<i class="sw h${v}"></i>`).join('')}<span>extrema</span></div>`;
