@@ -1,15 +1,16 @@
-// Gráficos em SVG (sem dependências externas)
+// Gráficos em SVG/HTML, sem dependências externas.
 import { PRE_DAYS, POST_DAYS, dateForCycleDay, addDays, cycleDayFrom, parseISO } from './cpass.js';
 import { ITEMS, ALL_IDS, itemById } from './data.js';
 
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-
+export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export function fmtShort(iso) {
   const d = parseISO(iso);
   return String(d.getUTCDate()).padStart(2, '0') + '/' + String(d.getUTCMonth() + 1).padStart(2, '0');
 }
+let uid = 0;
+const nid = (p) => `${p}${++uid}`;
 
-// Funções de valor diário para um "sinal" selecionado
+// ---------- sinais (o que plotar) ----------
 export function signalFn(entries, signal) {
   if (signal === 'core') {
     return (d) => {
@@ -20,8 +21,7 @@ export function signalFn(entries, signal) {
     };
   }
   if (signal.startsWith('d:')) {
-    const key = signal.slice(2);
-    const ids = ITEMS.filter((i) => i.domain === key).map((i) => i.id);
+    const ids = ITEMS.filter((i) => i.domain === signal.slice(2)).map((i) => i.id);
     return (d) => {
       const r = entries[d]?.r;
       if (!r) return null;
@@ -36,100 +36,197 @@ export function signalFn(entries, signal) {
   };
 }
 
-// Painel no estilo da figura do C-PASS (Eisenlohr-Moul et al., 2017, Fig. 1B)
-export function cpassPanel(entries, onset, valueFn, { title = '', subtitle = '', met = null } = {}) {
-  const W = 340, H = 190, L = 28, R = 8, T = title ? 34 : 12, B = 26;
-  const slots = 15; // 7 pré + 1 separador + 7 pós
-  const cw = (W - L - R) / slots;
-  const y = (v) => T + (H - T - B) * (1 - (v - 1) / 5);
-  const xSlot = (i) => L + cw * i + cw / 2;
-  let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(title)}">`;
-  if (title) {
-    s += `<text class="title" x="${L}" y="14">${esc(title)}</text>`;
-    if (subtitle) s += `<text x="${L}" y="28">${esc(subtitle)}</text>`;
-    if (met != null) {
-      const color = met ? 'var(--primary)' : 'var(--muted)';
-      s += `<text x="${W - R}" y="14" text-anchor="end" style="fill:${color};font-weight:700">${met ? 'cumpre critérios' : 'não cumpre'}</text>`;
-    }
+// Curva suave (Catmull-Rom → Bézier), quebrando nos dias sem registro
+function smoothSegments(pts) {
+  const segs = [];
+  let cur = [];
+  for (const p of pts) {
+    if (p.y == null) { if (cur.length) segs.push(cur); cur = []; } else cur.push(p);
   }
-  // faixa de relevância clínica (≥ 4)
-  s += `<rect x="${L}" y="${y(6)}" width="${W - L - R}" height="${y(4) - y(6)}" fill="var(--primary-soft)" opacity="0.8"/>`;
-  for (let v = 1; v <= 6; v++) s += `<text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
-  s += `<line x1="${L}" x2="${W - R}" y1="${y(4)}" y2="${y(4)}" stroke="var(--primary)" stroke-dasharray="6 4" stroke-width="1.2"/>`;
-  s += `<line x1="${L}" x2="${W - R}" y1="${y(3)}" y2="${y(3)}" stroke="var(--post-ink)" stroke-dasharray="2 3" stroke-width="1.2"/>`;
-  // separador (menstruação)
-  const sx = L + cw * 7 + cw / 2;
-  s += `<line x1="${sx}" x2="${sx}" y1="${T}" y2="${H - B}" stroke="var(--menses)" stroke-width="2"/>`;
-  s += `<text x="${L + cw * 3.5}" y="${H - 2}" text-anchor="middle">pré-menstrual</text>`;
-  s += `<text x="${L + cw * 11.5}" y="${H - 2}" text-anchor="middle">pós-menstrual</text>`;
+  if (cur.length) segs.push(cur);
+  return segs.map((s) => {
+    if (s.length === 1) return { d: `M${s[0].x},${s[0].y}`, s };
+    let d = `M${s[0].x.toFixed(1)},${s[0].y.toFixed(1)}`;
+    for (let i = 0; i < s.length - 1; i++) {
+      const p0 = s[i - 1] || s[i], p1 = s[i], p2 = s[i + 1], p3 = s[i + 2] || p2;
+      const c1x = p1.x + (p2.x - p0.x) / 6, c1y = p1.y + (p2.y - p0.y) / 6;
+      const c2x = p2.x - (p3.x - p1.x) / 6, c2y = p2.y - (p3.y - p1.y) / 6;
+      d += ` C${c1x.toFixed(1)},${c1y.toFixed(1)} ${c2x.toFixed(1)},${c2y.toFixed(1)} ${p2.x.toFixed(1)},${p2.y.toFixed(1)}`;
+    }
+    return { d, s };
+  });
+}
 
-  const series = [
-    PRE_DAYS.map((cd, i) => ({ i, cd })),
-    POST_DAYS.map((cd, i) => ({ i: i + 8, cd })),
-  ];
-  for (const seg of series) {
-    let path = '';
-    let pen = false; // false = próximo ponto começa novo trecho (após dia sem registro)
-    let dots = '';
-    for (const p of seg) {
-      const v = valueFn(dateForCycleDay(onset, p.cd));
-      s += `<text x="${xSlot(p.i)}" y="${H - B + 12}" text-anchor="middle" style="font-size:9px">${p.cd}</text>`;
-      if (v == null) { pen = false; continue; }
-      path += `${pen ? 'L' : 'M'}${xSlot(p.i).toFixed(1)},${y(v).toFixed(1)} `;
-      pen = true;
-      dots += `<circle cx="${xSlot(p.i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="3" fill="var(--text)"/>`;
+// ---------- painel C-PASS de um ciclo ----------
+export function cpassPanel(entries, onset, valueFn, { title = '', subtitle = '', met = null, chips = '' } = {}) {
+  const W = 340, H = 186, L = 26, R = 10, T = 12, B = 30;
+  const slots = 15, cw = (W - L - R) / slots;
+  const y = (v) => T + (H - T - B) * (1 - (v - 1) / 5);
+  const x = (i) => L + cw * i + cw / 2;
+  const g = nid('g');
+  let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(title)}">
+    <defs><linearGradient id="${g}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--tide)" stop-opacity=".35"/><stop offset="1" stop-color="var(--tide)" stop-opacity="0"/></linearGradient></defs>
+    <rect x="${L}" y="${T}" width="${cw * 7}" height="${H - T - B}" rx="8" fill="var(--tide-soft)"/>
+    <rect x="${L + cw * 8}" y="${T}" width="${cw * 7}" height="${H - T - B}" rx="8" fill="var(--foam-soft)"/>`;
+  for (let v = 1; v <= 6; v++) s += `<text x="${L - 9}" y="${y(v) + 4}" text-anchor="end" class="ax">${v}</text>`;
+  s += `<line x1="${L}" x2="${W - R}" y1="${y(4)}" y2="${y(4)}" class="th-sev"/><line x1="${L}" x2="${W - R}" y1="${y(3)}" y2="${y(3)}" class="th-clear"/>`;
+  s += `<line x1="${x(7)}" x2="${x(7)}" y1="${T + 4}" y2="${H - B - 4}" stroke="var(--coral)" stroke-width="2.5" stroke-linecap="round"/>`;
+  s += `<circle cx="${x(7)}" cy="${T + 4}" r="4" fill="var(--coral)"/>`;
+  const pre = PRE_DAYS.map((cd, i) => ({ x: x(i), y: (() => { const v = valueFn(dateForCycleDay(onset, cd)); return v == null ? null : y(v); })(), cd }));
+  const post = POST_DAYS.map((cd, i) => ({ x: x(i + 8), y: (() => { const v = valueFn(dateForCycleDay(onset, cd)); return v == null ? null : y(v); })(), cd }));
+  for (const [arr, color] of [[pre, 'var(--tide)'], [post, 'var(--foam)']]) {
+    for (const seg of smoothSegments(arr)) {
+      if (seg.s.length > 1) {
+        const last = seg.s[seg.s.length - 1], first = seg.s[0];
+        s += `<path d="${seg.d} L${last.x},${H - B} L${first.x},${H - B} Z" fill="url(#${g})" opacity="${color.includes('foam') ? 0.5 : 1}"/>`;
+      }
+      s += `<path d="${seg.d}" fill="none" stroke="${color}" stroke-width="2.6" stroke-linecap="round" class="draw" pathLength="1"/>`;
     }
-    if (path) s += `<path d="${path.trim()}" fill="none" stroke="var(--text)" stroke-width="1.6"/>`;
-    s += dots;
+    for (const p of arr) {
+      s += `<text x="${p.x}" y="${H - B + 13}" text-anchor="middle" class="ax sm">${p.cd}</text>`;
+      if (p.y != null) s += `<circle cx="${p.x}" cy="${p.y}" r="3.2" fill="var(--surface)" stroke="${color}" stroke-width="2" class="pop"/>`;
+    }
   }
-  s += '</svg>';
-  return s;
+  s += `<text x="${L + cw * 3.5}" y="${H - 4}" text-anchor="middle" class="ax">semana pré</text><text x="${L + cw * 11.5}" y="${H - 4}" text-anchor="middle" class="ax">semana pós</text></svg>`;
+  const badge = met == null ? '' : `<span class="badge ${met ? 'ok' : ''}">${met ? 'Cumpre critérios' : 'Não cumpre'}</span>`;
+  return `<figure class="panel"><figcaption><div><b>${esc(title)}</b>${subtitle ? `<small>${esc(subtitle)}</small>` : ''}</div>${badge}</figcaption>${chips}${s}</figure>`;
 }
 
 export const CHART_LEGEND = `<div class="legend">
-  <span><i style="background:var(--primary-soft);border-top:2px dashed var(--primary)"></i>≥ 4: relevância clínica</span>
-  <span><i style="border-top:2px dotted var(--post-ink)"></i>≤ 3: limiar de remissão</span>
-  <span><i style="background:var(--menses)"></i>início da menstruação</span>
+  <span><i class="lg-line" style="--c:var(--tide)"></i>semana pré-menstrual</span>
+  <span><i class="lg-line" style="--c:var(--foam)"></i>semana pós-menstrual</span>
+  <span><i class="lg-dash"></i>4 = relevante</span>
+  <span><i class="lg-dot"></i>3 = limite da remissão</span>
 </div>`;
 
-// Mapa diário (equivalente digital do diário em papel do DRSP — Fig. 1A do C-PASS)
+// ---------- perfil médio por dia do ciclo ----------
+const PROFILE_DAYS = [];
+for (let cd = -14; cd <= 12; cd++) if (cd !== 0) PROFILE_DAYS.push(cd);
+
+export function averageProfile(onsets, valueFn) {
+  return PROFILE_DAYS.map((cd) => {
+    const vals = onsets.map((o) => valueFn(dateForCycleDay(o, cd))).filter((v) => v != null);
+    return { cd, mean: vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null, n: vals.length };
+  });
+}
+
+function profileFrame(W, H, L, R, T, B, xOf, y) {
+  let s = '';
+  const band = (a, b, fill) => { s += `<rect x="${xOf(a) - 5}" y="${T}" width="${xOf(b) - xOf(a) + 10}" height="${H - T - B}" rx="6" fill="${fill}"/>`; };
+  band(-7, -1, 'var(--tide-soft)');
+  band(1, 5, 'var(--coral-soft)');
+  band(4, 10, 'var(--foam-soft)');
+  for (let v = 1; v <= 6; v++) s += `<text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" class="ax">${v}</text>`;
+  s += `<line x1="${L}" x2="${W - R}" y1="${y(4)}" y2="${y(4)}" class="th-sev"/>`;
+  for (const cd of [-14, -7, -1, 1, 4, 10]) s += `<text x="${xOf(cd)}" y="${H - B + 14}" text-anchor="middle" class="ax">${cd}</text>`;
+  s += `<text x="${(xOf(-7) + xOf(-1)) / 2}" y="${T + 13}" text-anchor="middle" class="ax strong" style="fill:var(--tide-ink)">pré</text>`;
+  s += `<text x="${(xOf(1) + xOf(3)) / 2}" y="${T + 13}" text-anchor="middle" class="ax strong" style="fill:var(--coral)">fluxo</text>`;
+  s += `<text x="${(xOf(6) + xOf(10)) / 2}" y="${T + 13}" text-anchor="middle" class="ax strong" style="fill:var(--foam-ink)">pós</text>`;
+  return s;
+}
+
+export function profileChart(profile) {
+  const W = 340, H = 200, L = 24, R = 10, T = 8, B = 26;
+  const idx = (cd) => PROFILE_DAYS.indexOf(cd);
+  const xOf = (cd) => L + ((W - L - R) * idx(cd)) / (PROFILE_DAYS.length - 1);
+  const y = (v) => T + 18 + (H - T - B - 18) * (1 - (v - 1) / 5);
+  const g = nid('pg');
+  let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Intensidade média por dia do ciclo">
+    <defs><linearGradient id="${g}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--primary)" stop-opacity=".38"/><stop offset="1" stop-color="var(--primary)" stop-opacity="0"/></linearGradient></defs>`;
+  s += profileFrame(W, H, L, R, T, B, xOf, y);
+  const pts = profile.map((p) => ({ x: xOf(p.cd), y: p.mean == null ? null : y(p.mean) }));
+  for (const seg of smoothSegments(pts)) {
+    if (seg.s.length > 1) s += `<path d="${seg.d} L${seg.s[seg.s.length - 1].x},${H - B} L${seg.s[0].x},${H - B} Z" fill="url(#${g})" class="fade-in"/>`;
+    s += `<path d="${seg.d}" fill="none" stroke="var(--primary)" stroke-width="3" stroke-linecap="round" class="draw" pathLength="1"/>`;
+  }
+  const peak = profile.filter((p) => p.mean != null).sort((a, b) => b.mean - a.mean)[0];
+  if (peak) s += `<circle cx="${xOf(peak.cd)}" cy="${y(peak.mean)}" r="5" fill="var(--primary)" stroke="var(--surface)" stroke-width="2.5" class="pop"/>`;
+  return s + '</svg>';
+}
+
+// Sobreposição de ciclos (cada ciclo uma linha; média em destaque)
+export function overlayChart(onsets, valueFn) {
+  const W = 340, H = 200, L = 24, R = 10, T = 8, B = 26;
+  const idx = (cd) => PROFILE_DAYS.indexOf(cd);
+  const xOf = (cd) => L + ((W - L - R) * idx(cd)) / (PROFILE_DAYS.length - 1);
+  const y = (v) => T + 18 + (H - T - B - 18) * (1 - (v - 1) / 5);
+  let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Ciclos sobrepostos">` + profileFrame(W, H, L, R, T, B, xOf, y);
+  onsets.forEach((o, k) => {
+    const pts = PROFILE_DAYS.map((cd) => { const v = valueFn(dateForCycleDay(o, cd)); return { x: xOf(cd), y: v == null ? null : y(v) }; });
+    const op = 0.25 + (0.45 * (k + 1)) / onsets.length;
+    for (const seg of smoothSegments(pts)) s += `<path d="${seg.d}" fill="none" stroke="var(--muted)" stroke-opacity="${op.toFixed(2)}" stroke-width="1.6" class="draw" pathLength="1"/>`;
+  });
+  const avg = averageProfile(onsets, valueFn).map((p) => ({ x: xOf(p.cd), y: p.mean == null ? null : y(p.mean) }));
+  for (const seg of smoothSegments(avg)) s += `<path d="${seg.d}" fill="none" stroke="var(--tide)" stroke-width="3.2" stroke-linecap="round" class="draw slow" pathLength="1"/>`;
+  return s + '</svg>';
+}
+
+// ---------- barras pré × pós por domínio ----------
+export function domainBars(rows) {
+  return `<div class="dbars">${rows.map((r, i) => {
+    const w = (v) => (v == null ? 0 : ((v - 1) / 5) * 100);
+    return `<div class="dbar" style="--i:${i}">
+      <div class="dbar-head"><span>${esc(r.name)}${r.core ? ' <em>central</em>' : ''}</span>${r.met ? `<span class="badge ok sm">${r.met}</span>` : ''}</div>
+      <div class="dbar-track"><i class="pre" style="--w:${w(r.pre).toFixed(1)}%"></i><b>${r.pre == null ? '—' : r.pre.toFixed(1).replace('.', ',')}</b></div>
+      <div class="dbar-track"><i class="post" style="--w:${w(r.post).toFixed(1)}%"></i><b>${r.post == null ? '—' : r.post.toFixed(1).replace('.', ',')}</b></div>
+    </div>`;
+  }).join('')}</div>`;
+}
+
+// ---------- mapa diário (diário de papel digital) ----------
 export function heatmap(entries, from, to, onsets = []) {
   const onsetSet = new Set(onsets);
-  let h = '<div class="heat-wrap"><table class="heat"><thead><tr><th></th><th class="vert">Menstruação</th>';
-  for (const id of ALL_IDS) h += `<th class="vert" title="${esc(itemById[id].text)}">${esc(itemById[id].code)} ${esc(itemById[id].short)}</th>`;
+  const sorted = [...onsets].sort();
+  let h = '<div class="heat-wrap"><table class="heat"><thead><tr><th></th><th class="vert">Fluxo</th>';
+  for (const id of ALL_IDS) h += `<th class="vert" title="${esc(itemById[id].text)}">${esc(itemById[id].short)}</th>`;
   h += '</tr></thead><tbody>';
-  const sortedOnsets = [...onsets].sort();
   for (let d = from; d <= to; d = addDays(d, 1)) {
     const e = entries[d];
-    const next = sortedOnsets.find((o) => o > d);
-    const prev = [...sortedOnsets].reverse().find((o) => o <= d);
-    let cdLabel = '';
-    if (next && cycleDayFrom(next, d) >= -7) cdLabel = String(cycleDayFrom(next, d));
-    else if (prev) cdLabel = String(cycleDayFrom(prev, d));
-    h += `<tr class="${onsetSet.has(d) ? 'onset' : ''}"><td class="lbl">${fmtShort(d)} <span style="opacity:.6">${cdLabel}</span></td>`;
+    const next = sorted.find((o) => o > d);
+    const prev = [...sorted].reverse().find((o) => o <= d);
+    let cd = '';
+    if (next && cycleDayFrom(next, d) >= -7) cd = cycleDayFrom(next, d);
+    else if (prev) cd = cycleDayFrom(prev, d);
+    h += `<tr class="${onsetSet.has(d) ? 'onset' : ''}"><td class="lbl">${fmtShort(d)}<span>${cd}</span></td>`;
     const f = e?.flow;
-    h += `<td class="${f === 'M' ? 'fM' : f === 'S' ? 'fS' : 's1'}" title="${f === 'M' ? 'Menstruação' : f === 'S' ? 'Escape' : ''}"></td>`;
+    h += `<td class="${f === 'M' ? 'fM' : f === 'S' ? 'fS' : 'f0'}"></td>`;
     for (const id of ALL_IDS) {
       const v = e?.r?.[id];
-      h += `<td class="s${typeof v === 'number' ? v : 0}" title="${fmtShort(d)} · ${esc(itemById[id].short)}: ${v ?? '—'}"></td>`;
+      h += `<td class="h${typeof v === 'number' ? v : 0}" title="${fmtShort(d)} · ${esc(itemById[id].short)}: ${v ?? '—'}"></td>`;
     }
     h += '</tr>';
   }
-  h += '</tbody></table></div>';
-  return h;
+  return h + '</tbody></table></div>';
 }
 
-// Anel do ciclo para o cartão "Hoje"
-export function cycleRing(cd, len) {
-  const R = 36, C = 2 * Math.PI * R;
-  const frac = cd && len ? Math.min(1, Math.max(0, (cd - 1) / len)) : 0;
-  const preStart = len ? (len - 7) / len : 0;
-  return `<svg class="ring" viewBox="0 0 84 84">
-    <circle cx="42" cy="42" r="${R}" fill="none" stroke="var(--surface-2)" stroke-width="8"/>
-    <circle cx="42" cy="42" r="${R}" fill="none" stroke="var(--pre)" stroke-width="8" stroke-dasharray="${C * (7 / (len || 28))} ${C}" stroke-dashoffset="${-C * preStart}" transform="rotate(-90 42 42)"/>
-    <circle cx="42" cy="42" r="${R}" fill="none" stroke="var(--menses)" stroke-width="8" stroke-dasharray="${C * (5 / (len || 28))} ${C}" transform="rotate(-90 42 42)"/>
-    <circle cx="${42 + R * Math.sin(2 * Math.PI * frac)}" cy="${42 - R * Math.cos(2 * Math.PI * frac)}" r="6" fill="var(--primary)" stroke="var(--surface)" stroke-width="2"/>
-    <text x="42" y="40" text-anchor="middle" style="font-size:20px;font-weight:700;fill:var(--text)">${cd ?? '–'}</text>
-    <text x="42" y="56" text-anchor="middle" style="font-size:9px;fill:var(--muted)">dia do ciclo</text>
-  </svg>`;
+export const HEAT_LEGEND = `<div class="legend">${[1, 2, 3, 4, 5, 6].map((v) => `<span><i class="sw h${v}"></i>${v}</span>`).join('')}<span><i class="sw fM"></i>menstruação</span><span>nº ao lado da data = dia do ciclo</span></div>`;
+
+// ---------- anel do ciclo ----------
+export function cycleRing(cd, len, periodLen = 5) {
+  const S = 260, C = S / 2, R = 104, SW = 18;
+  const L = Math.max(len || 28, 18);
+  const ang = (day) => (day / L) * 360 - 90; // dia 0 no topo
+  const pt = (a, r = R) => [C + r * Math.cos((a * Math.PI) / 180), C + r * Math.sin((a * Math.PI) / 180)];
+  const arc = (d0, d1, color, cls = '') => {
+    const a0 = ang(d0) + 1.6, a1 = ang(d1) - 1.6;
+    if (a1 <= a0) return '';
+    const [x0, y0] = pt(a0), [x1, y1] = pt(a1);
+    const large = a1 - a0 > 180 ? 1 : 0;
+    return `<path d="M${x0.toFixed(1)},${y0.toFixed(1)} A${R},${R} 0 ${large} 1 ${x1.toFixed(1)},${y1.toFixed(1)}" fill="none" stroke="${color}" stroke-width="${SW}" stroke-linecap="round" class="${cls}" pathLength="1"/>`;
+  };
+  let s = `<svg class="ring" viewBox="0 0 ${S} ${S}" aria-hidden="true">
+    <circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="var(--surface-2)" stroke-width="${SW}"/>`;
+  s += arc(0, Math.min(periodLen, L), 'var(--coral)', 'draw');
+  s += arc(Math.min(periodLen, L), L - 7, 'var(--ring-mid)', 'draw');
+  s += arc(L - 7, L, 'var(--tide)', 'draw');
+  for (let k = 0; k < L; k++) {
+    const [x, y] = pt(ang(k + 0.5), R - SW / 2 - 9);
+    s += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${k + 1 === cd ? 0 : 1.3}" fill="var(--line)"/>`;
+  }
+  if (cd && cd > 0) {
+    const [mx, my] = pt(ang(Math.min(cd, L) - 0.5));
+    s += `<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="17" fill="var(--primary)" opacity=".18" class="pulse"/>
+      <circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="12" fill="var(--surface)" stroke="var(--primary)" stroke-width="4" class="pop"/>`;
+  }
+  return s + '</svg>';
 }

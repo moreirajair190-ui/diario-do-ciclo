@@ -1,17 +1,18 @@
-import { ITEMS, SECTIONS, SCALE, DOMAINS, ALL_IDS, itemById } from './data.js';
-import {
-  todayISO, addDays, diffDays, parseISO, cycleDayFrom, dateForCycleDay, findOnsets, cycleLengths,
-  predictNextOnset, analyzeAll, STATUS_TEXT, CYCLE_DX_TEXT,
-} from './cpass.js';
-import { cpassPanel, signalFn, heatmap, cycleRing, fmtShort, CHART_LEGEND } from './charts.js';
-import { LEARN_HTML } from './learn.js';
+// Entremarés — app principal (PWA, sem build)
+import { SCALE, DOMAINS, ITEMS, SECTIONS, ALL_IDS, itemById } from './data.js';
+import { parseISO, addDays, diffDays, todayISO, cycleDayFrom, findOnsets, cycleLengths, predictNextOnset, analyzeAll, STATUS_TEXT, CYCLE_DX_TEXT } from './cpass.js';
+import { esc, fmtShort, signalFn, cpassPanel, CHART_LEGEND, averageProfile, profileChart, overlayChart, domainBars, heatmap, HEAT_LEGEND, cycleRing } from './charts.js';
+import { ARTICLES, CRISIS_HTML } from './learn.js';
 import { makeDemo } from './demo.js';
 
-// ------------------------------------------------------------------ estado
+const VERSION = '3.0';
 const KEY = 'ciclo-tdpm.v1';
-const DEFAULTS = { settings: { name: '', cycleLen: 28, periodLen: 5, lastPeriod: null, reminder: '21:00', onboarded: false, demo: false }, entries: {} };
+const DEFAULTS = {
+  settings: { name: '', cycleLen: 28, periodLen: 5, lastPeriod: null, reminder: '21:00', onboarded: false, demo: false, theme: 'auto', treatments: [] },
+  entries: {},
+};
 let S = load();
-const ui = { calMonth: null, signal: 'core', heatRange: 42, ob: 0 };
+const ui = { route: null, calMonth: null, calAnim: '', ptab: 'geral', signal: 'core', heat: 42, ob: 0, obDir: '', ci: null, ciReturn: 'hoje' };
 let installEvt = null;
 
 function load() {
@@ -21,433 +22,715 @@ function load() {
   } catch (e) { /* dados corrompidos: recomeça */ }
   return structuredClone(DEFAULTS);
 }
-function save() {
-  localStorage.setItem(KEY, JSON.stringify(S));
-}
+const save = () => localStorage.setItem(KEY, JSON.stringify(S));
 
 const $app = document.getElementById('app');
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const TODAY = () => todayISO();
 const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 const WEEKDAYS = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
-function fmtLong(iso) {
-  const d = parseISO(iso);
-  return `${WEEKDAYS[d.getUTCDay()]}, ${d.getUTCDate()} de ${MONTHS[d.getUTCMonth()]}`;
-}
-function fmtDate(iso) {
-  const d = parseISO(iso);
-  return `${d.getUTCDate()} de ${MONTHS[d.getUTCMonth()]} de ${d.getUTCFullYear()}`;
-}
+const WD1 = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+const WD3 = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+const fmtLong = (iso) => { const d = parseISO(iso); return `${WEEKDAYS[d.getUTCDay()]}, ${d.getUTCDate()} de ${MONTHS[d.getUTCMonth()]}`; };
+const fmtDate = (iso) => { const d = parseISO(iso); return `${d.getUTCDate()} de ${MONTHS[d.getUTCMonth()]} de ${d.getUTCFullYear()}`; };
+const fmtFull = (iso) => `${fmtShort(iso)}/${iso.slice(0, 4)}`;
 const fmtNum = (n, dig = 1) => (n == null ? '—' : n.toFixed(dig).replace('.', ','));
+const plural = (n, a, b) => `${n} ${n === 1 ? a : b}`;
+const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
 
 function toast(msg) {
-  let t = document.querySelector('.toast');
-  if (!t) { t = document.createElement('div'); t.className = 'toast'; document.body.appendChild(t); }
+  document.querySelectorAll('.toast').forEach((t) => t.remove());
+  const t = document.createElement('div');
+  t.className = 'toast';
   t.textContent = msg;
-  t.classList.add('show');
-  clearTimeout(t._h);
-  t._h = setTimeout(() => t.classList.remove('show'), 2200);
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 2700);
 }
+function haptic(ms = 8) { try { navigator.vibrate?.(ms); } catch (e) { /* sem suporte */ } }
 
-// ------------------------------------------------------------------ ícones
+// ------------------------------------------------------------------ ÍCONES
+const ic = (p) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
+const sized = (svg, s, extra = '') => svg.replace('<svg', `<svg width="${s}" height="${s}" ${extra}`);
 const I = {
-  today: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
-  cal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>',
-  chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 15 4-6 4 3 5-7"/></svg>',
-  result: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
-  more: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>',
-  left: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m15 18-6-6 6-6"/></svg>',
-  right: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m9 18 6-6-6-6"/></svg>',
-  doc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>',
-  book: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5V21h16"/></svg>',
-  gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
-  save: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>',
-  upload: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>',
-  table: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/></svg>',
-  spark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg>',
-  trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>',
-  phone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></svg>',
+  left: ic('<path d="m15 18-6-6 6-6"/>'),
+  right: ic('<path d="m9 18 6-6-6-6"/>'),
+  close: ic('<path d="M18 6 6 18M6 6l12 12"/>'),
+  check: ic('<path d="M20 6 9 17l-5-5"/>'),
+  drop: ic('<path d="M12 2.7s6 6.6 6 11.3a6 6 0 0 1-12 0c0-4.7 6-11.3 6-11.3Z"/>'),
+  plus: ic('<path d="M12 5v14M5 12h14"/>'),
+  cal: ic('<rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/>'),
+  chart: ic('<path d="M3 3v18h18"/><path d="m7 15 4-6 4 3 5-7"/>'),
+  bell: ic('<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>'),
+  book: ic('<path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/>'),
+  pill: ic('<path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z"/><path d="m8.5 8.5 7 7"/>'),
+  file: ic('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>'),
+  gear: ic('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/>'),
+  down: ic('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/>'),
+  up: ic('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5M12 3v12"/>'),
+  trash: ic('<path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>'),
+  sparkle: ic('<path d="M12 3l1.9 5.6L19.5 10.5 13.9 12.4 12 18l-1.9-5.6L4.5 10.5l5.6-1.9z"/><path d="M19 3v4M17 5h4"/>'),
+  heart: ic('<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>'),
+  shield: ic('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/>'),
+  phone: ic('<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>'),
+  edit: ic('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>'),
+  moon: ic('<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>'),
+  info: ic('<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>'),
+  flame: ic('<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>'),
+  sun: ic('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'),
+  smile: ic('<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/>'),
+  cloud: ic('<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>'),
+  minus: ic('<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>'),
+  mobile: ic('<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/>'),
+  db: ic('<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/>'),
 };
-const LOGO = `<svg viewBox="0 0 120 120" class="hero" aria-hidden="true">
-  <circle cx="60" cy="60" r="54" fill="var(--primary-soft)"/>
-  <circle cx="60" cy="60" r="38" fill="none" stroke="var(--pre)" stroke-width="10" stroke-dasharray="60 300" transform="rotate(200 60 60)"/>
-  <circle cx="60" cy="60" r="38" fill="none" stroke="var(--menses)" stroke-width="10" stroke-dasharray="36 300" transform="rotate(-90 60 60)"/>
-  <circle cx="60" cy="60" r="38" fill="none" stroke="var(--primary)" stroke-width="3" opacity=".35"/>
-  <path d="M60 44c-8 10-12 16-12 22a12 12 0 0 0 24 0c0-6-4-12-12-22z" fill="var(--menses)"/>
-</svg>`;
+const chev = sized(I.right, 18, 'class="chev"');
 
-// ------------------------------------------------------------------ ciclo atual
-function cycleInfo(date) {
-  const onsets = findOnsets(S.entries);
-  const pred = predictNextOnset(S.entries, S.settings, TODAY());
-  const len = pred?.len || S.settings.cycleLen || 28;
-  let last = [...onsets].reverse().find((o) => o <= date) || null;
-  if (S.settings.lastPeriod && S.settings.lastPeriod <= date && (!last || S.settings.lastPeriod > last)) last = S.settings.lastPeriod;
-  const cd = last ? cycleDayFrom(last, date) : null;
-  const nextActual = onsets.find((o) => o > date);
-  let next = nextActual || null;
-  if (!next && pred && pred.next > date) next = pred.next;
-  const toNext = next ? diffDays(date, next) : null;
-  let phase = { k: 'mid', t: 'Entre as fases avaliadas' };
-  if (!last && !next) phase = { k: 'unknown', t: 'Marque o início da menstruação' };
-  else if (toNext != null && toNext >= 1 && toNext <= 7) phase = { k: 'pre', t: nextActual ? 'Semana pré-menstrual' : 'Semana pré-menstrual (prevista)' };
-  else if (cd != null && cd >= 1 && cd <= 3) phase = { k: 'menses', t: 'Início do ciclo' };
-  else if (cd != null && cd >= 4 && cd <= 10) phase = { k: 'post', t: 'Semana pós-menstrual' };
-  return { onsets, pred, len, last, cd, next, toNext, phase, predicted: !nextActual };
+function logoSVG(anim = false) {
+  return `<svg viewBox="0 0 512 512" class="${anim ? 'logo-anim' : ''}" aria-hidden="true"><defs><linearGradient id="lgbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#244f7a"/><stop offset="1" stop-color="#6f5fd0"/></linearGradient><clipPath id="lgdisc"><circle cx="256" cy="272" r="146"/></clipPath></defs>
+  <rect width="512" height="512" fill="url(#lgbg)"/><circle cx="256" cy="272" r="146" fill="#fff" fill-opacity=".10"/>
+  <g clip-path="url(#lgdisc)"><path class="w1" d="M60 286 C150 236 204 238 256 272 S362 314 452 262 V440 H60Z" fill="#fff" fill-opacity=".32"/><path class="w2" d="M60 330 C152 290 204 296 256 322 S362 352 452 312 V440 H60Z" fill="#fff" fill-opacity=".92"/></g>
+  <circle cx="256" cy="272" r="146" fill="none" stroke="#fff" stroke-width="20"/><circle cx="256" cy="126" r="30" fill="#ff8f86" stroke="#fff" stroke-width="13"/></svg>`;
 }
 
-function answered(e) {
-  return e?.r ? ALL_IDS.filter((id) => typeof e.r[id] === 'number').length : 0;
-}
-
+// ------------------------------------------------------------------ DADOS DERIVADOS
+const answered = (e) => (e?.r ? ALL_IDS.filter((id) => typeof e.r[id] === 'number').length : 0);
+const firstUnanswered = (e) => ALL_IDS.findIndex((id) => typeof e?.r?.[id] !== 'number');
 function getEntry(d) {
   if (!S.entries[d]) S.entries[d] = { flow: 'none', r: {}, note: '' };
+  if (!S.entries[d].r) S.entries[d].r = {};
   return S.entries[d];
 }
 function cleanupEntry(d) {
   const e = S.entries[d];
-  if (e && e.flow === 'none' && !answered(e) && !e.note) delete S.entries[d];
+  if (e && (!e.flow || e.flow === 'none') && !answered(e) && !e.note) delete S.entries[d];
 }
 
-// ------------------------------------------------------------------ roteamento
-function route() {
-  const h = location.hash.replace(/^#\/?/, '') || 'hoje';
-  const [path, qs] = h.split('?');
-  const params = Object.fromEntries(new URLSearchParams(qs || ''));
-  return { path, params };
+function cycleInfo(date = TODAY()) {
+  const onsets = findOnsets(S.entries);
+  let last = [...onsets].reverse().find((o) => o <= date) || null;
+  const lp = S.settings.lastPeriod;
+  if (lp && lp <= date && (!last || lp > last)) last = lp;
+  if (!last) return null;
+  const pred = predictNextOnset(S.entries, S.settings, date);
+  const len = pred?.len || S.settings.cycleLen || 28;
+  const cd = cycleDayFrom(last, date);
+  const next = addDays(last, len);
+  const daysTo = diffDays(date, next);
+  const flow = S.entries[date]?.flow;
+  let phase;
+  if (flow === 'M' || cd <= (S.settings.periodLen || 5)) phase = { key: 'menses', name: 'Menstruação' };
+  else if (daysTo >= 1 && daysTo <= 7) phase = { key: 'pre', name: 'Semana pré-menstrual' };
+  else if (daysTo < 1) phase = { key: 'pre', name: 'Menstruação a qualquer momento' };
+  else if (cd >= 4 && cd <= 10) phase = { key: 'post', name: 'Semana pós-menstrual' };
+  else phase = { key: 'mid', name: 'Fase intermediária' };
+  return { last, cd, len, next, daysTo, phase };
 }
-
-function render() {
-  const { path, params } = route();
-  if (!S.settings.onboarded) {
-    $app.innerHTML = viewOnboarding();
-    document.querySelector('.tabbar').classList.add('hidden');
-    return;
+function predictedSet(from, to) {
+  const set = new Set();
+  const starts = [];
+  const pred = predictNextOnset(S.entries, S.settings, TODAY());
+  if (!pred) return { set, starts };
+  let n = pred.next;
+  for (let k = 0; k < 4; k++) {
+    if (n > TODAY()) starts.push(n);
+    for (let i = 0; i < (S.settings.periodLen || 5); i++) {
+      const d = addDays(n, i);
+      if (d > TODAY() && d >= from && d <= to) set.add(d);
+    }
+    n = addDays(n, pred.len);
   }
-  document.querySelector('.tabbar').classList.remove('hidden');
-  const views = { hoje: viewToday, calendario: viewCalendar, graficos: viewCharts, resultado: viewResult, mais: viewMore, saber: viewLearn, relatorio: viewReport, ajustes: viewSettings };
-  const fn = views[path] || viewToday;
-  $app.innerHTML = fn(params);
-  const tab = { saber: 'mais', relatorio: 'mais', ajustes: 'mais' }[path] || path;
-  document.querySelectorAll('.tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === (views[path] ? tab : 'hoje')));
+  return { set, starts };
+}
+function streak() {
+  let n = 0;
+  let d = TODAY();
+  if (!answered(S.entries[d])) d = addDays(d, -1);
+  while (answered(S.entries[d]) > 0) { n++; d = addDays(d, -1); }
+  return n;
+}
+const topSymptoms = (e, min = 2) => ITEMS.filter((it) => (e?.r?.[it.id] ?? 0) >= min).sort((a, b) => e.r[b.id] - e.r[a.id]);
+const needsCrisis = (e) => (e?.r?.[2] ?? 0) >= 5 || (e?.r?.[3] ?? 0) >= 5;
+const activeTreatments = (date) => (S.settings.treatments || []).filter((t) => t.start && t.start <= date && (!t.end || t.end >= date));
+const crisisCard = (title = 'Você não está sozinha') => `<div class="card crisis"><h3>${title}</h3>${CRISIS_HTML}</div>`;
+
+// ------------------------------------------------------------------ ROTAS E TRANSIÇÕES
+const TABS = ['hoje', 'calendario', 'padroes', 'mais'];
+const PARENT = { relatorio: 'padroes', ajustes: 'mais', aprender: 'mais', tratamentos: 'mais', checkin: 'hoje' };
+const ALIAS = { graficos: 'padroes', resultado: 'padroes', saber: 'aprender' };
+function parseHash() {
+  const h = location.hash.replace(/^#\/?/, '');
+  const [path, qs] = h.split('?');
+  return { name: ALIAS[path] || path || 'hoje', params: Object.fromEntries(new URLSearchParams(qs || '')) };
+}
+function go(hash) { location.hash = `#/${hash}`; }
+function direction(from, to) {
+  if (!from || from === to) return 'fade';
+  if (to === 'checkin' || from === 'onboarding') return 'up';
+  if (from === 'checkin') return 'fade';
+  const fi = TABS.indexOf(from), ti = TABS.indexOf(to);
+  if (fi >= 0 && ti >= 0) return ti > fi ? 'fwd' : 'back';
+  if (ti < 0) return 'fwd';
+  return 'back';
+}
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+function transition(fn, dir) {
+  if (document.startViewTransition && !reduceMotion() && dir) {
+    document.documentElement.dataset.dir = dir;
+    document.startViewTransition(fn);
+  } else {
+    document.documentElement.classList.add('no-vt');
+    fn();
+  }
+}
+function onRoute() {
+  closeSheet(true);
+  const r = parseHash();
+  if (!S.settings.onboarded) { draw(); return; }
+  const dir = direction(ui.route, r.name);
+  if (r.name === 'checkin' && ui.route !== 'checkin') {
+    ui.ciReturn = ui.route && !['checkin', 'onboarding'].includes(ui.route) ? ui.route : 'hoje';
+    startCheckin(r.params.d || TODAY());
+  }
+  ui.route = r.name;
+  transition(() => { draw(); window.scrollTo(0, 0); }, dir);
+}
+const VIEWS = {};
+function draw() {
+  const r = parseHash();
+  const name = S.settings.onboarded ? (VIEWS[r.name] ? r.name : 'hoje') : 'onboarding';
+  document.body.classList.toggle('hide-tabs', name === 'checkin' || name === 'onboarding');
+  const tab = TABS.includes(name) ? name : PARENT[name];
+  document.querySelectorAll('.tabbar a[data-tab]').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
+  $app.innerHTML = VIEWS[name](r.params);
+  afterDraw();
+}
+function refresh() {
+  const y = window.scrollY;
+  draw();
+  window.scrollTo(0, y);
+}
+function afterDraw() {
+  $app.querySelectorAll('[data-count]').forEach((el) => {
+    const target = Number(el.dataset.count);
+    if (reduceMotion() || !Number.isFinite(target) || target === 0) return;
+    const t0 = performance.now(), dur = 700;
+    const step = (t) => {
+      const k = Math.min(1, (t - t0) / dur);
+      el.textContent = String(Math.round(target * (1 - Math.pow(1 - k, 3))));
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+  $app.querySelectorAll('[data-w]').forEach((el) => requestAnimationFrame(() => requestAnimationFrame(() => { el.style.width = el.dataset.w; })));
+}
+
+// ------------------------------------------------------------------ FOLHAS E DIÁLOGOS
+let sheetClose = null;
+function openSheet(html, onClose) {
+  closeSheet(true);
+  const scrim = document.createElement('div');
+  scrim.className = 'scrim';
+  scrim.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`;
+  document.body.appendChild(scrim);
+  scrim.addEventListener('click', (e) => { if (e.target === scrim) closeSheet(); });
+  const sh = scrim.querySelector('.sheet');
+  let startY = null;
+  sh.addEventListener('touchstart', (e) => { if (sh.scrollTop <= 0) startY = e.touches[0].clientY; }, { passive: true });
+  sh.addEventListener('touchmove', (e) => { if (startY != null) sh.style.transform = `translateY(${Math.max(0, e.touches[0].clientY - startY)}px)`; }, { passive: true });
+  sh.addEventListener('touchend', (e) => {
+    if (startY == null) return;
+    const dy = e.changedTouches[0].clientY - startY;
+    startY = null;
+    if (dy > 90) closeSheet(); else sh.style.transform = '';
+  });
+  sheetClose = () => {
+    scrim.classList.add('closing');
+    setTimeout(() => scrim.remove(), 220);
+    onClose?.();
+  };
+  return scrim;
+}
+function closeSheet(instant = false) {
+  if (!sheetClose) return;
+  const f = sheetClose;
+  sheetClose = null;
+  if (instant) document.querySelectorAll('.scrim').forEach((s) => s.remove());
+  else f();
+}
+function confirmSheet({ title, body, ok = 'Confirmar', danger = false }) {
+  return new Promise((resolve) => {
+    let result = false;
+    const scrim = openSheet(`<div class="dialog"><h2>${esc(title)}</h2><p class="sub" style="margin-top:8px">${body}</p>
+      <div class="row"><button class="btn" data-dlg="0">Cancelar</button><button class="btn ${danger ? 'coral' : 'primary'}" data-dlg="1">${esc(ok)}</button></div></div>`, () => resolve(result));
+    scrim.querySelectorAll('[data-dlg]').forEach((b) => b.addEventListener('click', () => { result = b.dataset.dlg === '1'; closeSheet(); }));
+  });
 }
 
 // ------------------------------------------------------------------ HOJE
-function viewToday(params) {
+function greeting() {
+  const h = new Date().getHours();
+  const g = h < 5 ? 'Boa noite' : h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite';
+  const n = (S.settings.name || '').trim().split(' ')[0];
+  return n ? `${g}, ${esc(n)}` : g;
+}
+function avatarInner(size = 20) {
+  const n = (S.settings.name || '').trim();
+  return n ? esc(n[0].toUpperCase()) : sized(I.heart, size);
+}
+
+VIEWS.hoje = function viewToday() {
   const today = TODAY();
-  let date = params.d && /^\d{4}-\d{2}-\d{2}$/.test(params.d) ? params.d : today;
-  if (date > today) date = today;
-  const e = S.entries[date] || { flow: 'none', r: {}, note: '' };
-  const ci = cycleInfo(date);
+  const info = cycleInfo(today);
+  const e = S.entries[today];
   const n = answered(e);
-  const isToday = date === today;
-  let h = '';
+  let h = `<div class="view stagger">
+    <div class="head"><div class="grow"><div class="eyebrow">${fmtLong(today)}</div><h1>${greeting()}</h1></div><a class="avatar" href="#/mais" aria-label="Perfil">${avatarInner()}</a></div>`;
 
-  if (S.settings.demo) {
-    h += `<div class="banner">Você está vendo <strong>dados de exemplo</strong>. <a href="#/mais">Apagar e começar o seu diário</a></div>`;
-  }
-  // lembrete
-  if (isToday && n < ALL_IDS.length) {
-    const [hh, mm] = (S.settings.reminder || '21:00').split(':').map(Number);
-    const now = new Date();
-    if (now.getHours() * 60 + now.getMinutes() >= hh * 60 + mm) h += `<div class="banner">⏰ Está na hora do registro de hoje. Avalie como foi o seu dia como um todo.</div>`;
-  }
-  const yest = addDays(today, -1);
-  if (isToday && !S.entries[yest] && Object.keys(S.entries).length > 0) {
-    h += `<div class="banner">Você não registrou ontem. <a href="#/hoje?d=${yest}">Preencher ${fmtShort(yest)}</a></div>`;
-  }
-
-  // cartão do ciclo (apenas para hoje)
-  if (isToday) {
-    const res = analyzeAll(S.entries, today);
-    const daysLogged = Object.values(S.entries).filter((x) => answered(x) > 0).length;
-    h += `<div class="card"><div class="cycle-summary">${cycleRing(ci.cd > 0 ? ci.cd : null, ci.len)}
-      <div><span class="chip ${ci.phase.k === 'pre' ? 'pre' : ci.phase.k === 'post' ? 'post' : ci.phase.k === 'menses' ? 'menses' : ''}">${esc(ci.phase.t)}</span>
-      <p style="margin:8px 0 0">${ci.toNext != null ? (ci.toNext > 0 ? `Próxima menstruação ${ci.predicted ? 'prevista ' : ''}em <strong>${ci.toNext} dia${ci.toNext > 1 ? 's' : ''}</strong>` : 'Menstruação prevista para hoje') : 'Registre o primeiro dia da menstruação para acompanhar o ciclo.'}</p></div></div>
-      <div class="kpis"><div class="kpi"><b>${daysLogged}</b><span>dias registrados</span></div>
-      <div class="kpi"><b>${Math.min(res.analyzable, 2)}/2</b><span>ciclos analisáveis</span></div>
-      <div class="kpi"><b>${ci.len}</b><span>dias de ciclo${ci.pred?.observed ? ' (média)' : ''}</span></div></div></div>`;
+  if (info) {
+    let sub;
+    if (info.phase.key === 'menses') sub = info.daysTo > 0 ? `Próximo ciclo em ~${info.daysTo} dias` : 'Bom descanso';
+    else if (info.daysTo > 1) sub = `Menstruação em <b>${info.daysTo} dias</b>`;
+    else if (info.daysTo === 1) sub = 'Menstruação prevista para <b>amanhã</b>';
+    else if (info.daysTo === 0) sub = 'Menstruação prevista para <b>hoje</b>';
+    else sub = `${plural(-info.daysTo, 'dia', 'dias')} além da previsão`;
+    h += `<div class="hero">${cycleRing(info.cd, info.len, S.settings.periodLen)}
+      <div class="hero-center"><span class="label">Dia do ciclo</span><span class="big" data-count="${info.cd}">${info.cd}</span>
+      <span class="phase ${info.phase.key}">${info.phase.name}</span><span class="sub">${sub}</span></div></div>`;
+  } else {
+    h += `<div class="card empty"><div class="art">${logoSVG(true)}</div><h2>Vamos conhecer seu ciclo</h2>
+      <p>Marque o dia em que sua última menstruação começou para ver o anel do ciclo e as previsões.</p>
+      <button class="btn primary" data-act="day" data-d="${today}">${I.drop} Registrar menstruação</button></div>`;
   }
 
-  h += `<div class="card"><div class="date-nav">
-      <a class="icon-btn" href="#/hoje?d=${addDays(date, -1)}" aria-label="Dia anterior">${I.left}</a>
-      <div class="label"><strong>${isToday ? 'Hoje' : esc(fmtLong(date))}</strong><small>${isToday ? esc(fmtLong(date)) : ci.cd ? `dia ${ci.cd} do ciclo` : ''}</small></div>
-      ${isToday ? '<span class="icon-btn" style="opacity:.3">' + I.right + '</span>' : `<a class="icon-btn" href="#/hoje?d=${addDays(date, 1)}" aria-label="Próximo dia">${I.right}</a>`}
-    </div></div>`;
+  h += `<div class="quick">
+    <button data-act="day" data-d="${today}"><i class="qi-coral">${I.drop}</i>Menstruação</button>
+    <a href="#/checkin"><i class="qi-tide">${I.smile}</i>Sintomas</a>
+    <a href="#/padroes"><i class="qi-foam">${I.chart}</i>Padrões</a></div>`;
 
-  h += `<div class="card"><h3>Sangramento hoje</h3>
-    <div class="seg" role="radiogroup">
-      <button data-act="flow" data-v="none" class="${e.flow === 'none' || !e.flow ? 'on' : ''}">Nenhum</button>
-      <button data-act="flow" data-v="S" class="s ${e.flow === 'S' ? 'on s' : ''}">Escape</button>
-      <button data-act="flow" data-v="M" class="m ${e.flow === 'M' ? 'on m' : ''}">Menstruação</button>
-    </div><small style="display:block;margin-top:8px">Marque <b>Menstruação</b> em todos os dias de fluxo. O primeiro dia define o início do ciclo.</small></div>`;
-
-  h += `<div class="card"><div class="row between"><h3 style="margin:0">Intensidade dos problemas</h3><small id="count">${n}/${ALL_IDS.length}</small></div>
-    <div class="progress" style="margin:10px 0 6px"><div id="bar" style="width:${(n / ALL_IDS.length) * 100}%"></div></div>
-    <small>Avalie à noite como foi o dia todo: <b>1</b> nenhuma · <b>2</b> mínima · <b>3</b> leve · <b>4</b> média · <b>5</b> forte · <b>6</b> extrema.</small>
-    <div class="row" style="margin-top:10px"><button class="btn sm" data-act="fill-none">Marcar os não respondidos como “Nenhuma”</button></div></div>`;
-
-  h += `<div id="crisis">${crisisCard(e)}</div>`;
-
-  for (const sec of SECTIONS) {
-    h += `<div class="section-title">${esc(sec.title)}</div><div class="card">`;
-    for (const id of sec.ids) {
-      const it = itemById[id];
-      const v = e.r?.[id];
-      h += `<div class="item" data-item="${id}"><div class="q"><span class="code">${esc(it.code)}</span>${esc(it.text)}</div><div class="scale">`;
-      for (const s of SCALE) h += `<button data-act="rate" data-id="${id}" data-v="${s.v}" class="${v === s.v ? 'on v' + s.v : ''}" aria-pressed="${v === s.v}"><b>${s.v}</b><span>${s.label}</span></button>`;
-      h += '</div></div>';
-    }
-    h += '</div>';
+  const { set: predSet } = predictedSet(addDays(today, -3), addDays(today, 3));
+  h += '<div class="week">';
+  for (let k = -3; k <= 3; k++) {
+    const d = addDays(today, k);
+    const de = S.entries[d];
+    const cls = [d === today ? 'today' : '', de?.flow === 'M' ? 'menses' : de?.flow === 'S' ? 'spot' : predSet.has(d) ? 'pred' : ''].join(' ');
+    h += `<button class="${cls}" data-act="day" data-d="${d}"><span>${WD3[parseISO(d).getUTCDay()]}</span><b>${parseISO(d).getUTCDate()}</b><i class="dot ${answered(de) ? 'on' : ''}"></i></button>`;
   }
-  h += `<div class="section-title">Anotações do dia</div><div class="card"><textarea id="note" placeholder="Algo que influenciou seu dia? (opcional — remédios, eventos, sono, estresse…)">${esc(e.note)}</textarea></div>`;
-  h += `<p class="center muted" style="font-size:.8rem">As respostas são salvas automaticamente neste aparelho.</p>`;
-  $app.dataset.date = date;
-  return h;
+  h += '</div>';
+
+  if (n === 0) {
+    h += `<a class="checkin-cta" href="#/checkin"><div class="txt"><b>Como você está hoje?</b><span>Check-in rápido · menos de 1 minuto</span></div><span class="go">${I.right}</span></a>`;
+  } else if (n < ALL_IDS.length) {
+    h += `<a class="checkin-cta" href="#/checkin"><div class="txt"><b>Continuar check-in</b><span>${n} de ${ALL_IDS.length} respondidas</span></div><span class="go">${I.right}</span></a>`;
+  } else {
+    const top = topSymptoms(e).slice(0, 5);
+    h += `<div class="card"><div class="done-card"><span class="check-ic">${I.check}</span><div class="grow"><h3>Check-in de hoje feito</h3>
+      <small>${top.length ? 'Destaques do dia:' : 'Nenhum sintoma relevante hoje.'}</small></div><a class="btn sm" href="#/checkin">Editar</a></div>
+      ${top.length ? `<div class="chips" style="margin-top:12px">${top.map((it) => `<span class="chip"><i style="background:var(--s${e.r[it.id]})"></i>${esc(it.short)}</span>`).join('')}</div>` : ''}</div>`;
+  }
+  if (needsCrisis(e)) h += crisisCard();
+
+  const res = analyzeAll(S.entries, today);
+  const st = streak();
+  const pct = Math.min(1, res.analyzable / 2);
+  h += `<div class="card journey"><div class="meter"><svg viewBox="0 0 36 36"><circle class="track" cx="18" cy="18" r="15" fill="none" stroke-width="4"/>
+      ${pct > 0 ? `<circle class="val" cx="18" cy="18" r="15" fill="none" stroke-width="4" stroke-linecap="round" pathLength="1" style="stroke-dasharray:${pct} 1"/>` : ''}</svg><b>${Math.min(res.analyzable, 2)}/2</b></div>
+    <div class="grow"><h3>${res.analyzable >= 2 ? 'Sua análise está pronta' : 'Rumo à sua análise'}</h3>
+    <small>${res.analyzable >= 2 ? 'Já há ciclos suficientes para o C-PASS. Veja em Padrões.' : `São necessários 2 ciclos completos registrados. Você tem ${plural(res.analyzable, 'ciclo analisável', 'ciclos analisáveis')}.`}</small>
+    ${st > 1 ? `<div class="streak" style="margin-top:4px">${sized(I.flame, 16)} ${st} dias seguidos</div>` : ''}</div></div>`;
+
+  h += `<div class="section-title">Para você</div><div class="insights">${ARTICLES.map((a, i) => `<a class="insight c${i % 6}" href="#/aprender?a=${a.id}"><span class="tag">${esc(a.tag)}</span><b>${esc(a.title)}</b><span>${esc(a.lead)}</span></a>`).join('')}</div>`;
+  if (S.settings.demo) h += '<div class="card flat"><small>Você está vendo <b>dados de exemplo</b>. Apague em Mais → Seus dados quando quiser começar.</small></div>';
+  return h + '</div>';
+};
+
+function openDay(d) {
+  const today = TODAY();
+  const e = S.entries[d] || { flow: 'none', r: {} };
+  const info = cycleInfo(d);
+  const n = answered(e);
+  const future = d > today;
+  const top = topSymptoms(e).slice(0, 8);
+  const flowSeg = future ? '' : `<div class="section-title" style="margin-top:6px">Sangramento</div>
+    <div class="seg coral">${[['none', 'Nenhum'], ['S', 'Escape'], ['M', 'Menstruação']].map(([v, l]) => `<button class="${(e.flow || 'none') === v ? 'on' : ''}" data-flow="${v}">${l}</button>`).join('')}</div>`;
+  let body;
+  if (future) body = '<p class="muted">Dia futuro. Os registros ficam disponíveis no próprio dia.</p>';
+  else if (n) body = `<div class="section-title">Sintomas (${n}/${ALL_IDS.length})</div>${top.length ? `<div class="chips">${top.map((it) => `<span class="chip"><i style="background:var(--s${e.r[it.id]})"></i>${esc(it.short)} · ${e.r[it.id]}</span>`).join('')}</div>` : '<p class="muted">Sem sintomas relevantes neste dia.</p>'}`;
+  else body = '<p class="muted" style="margin-top:6px">Nenhum sintoma registrado neste dia.</p>';
+  const note = e.note ? `<div class="section-title">Anotação</div><p>${esc(e.note)}</p>` : '';
+  const scrim = openSheet(`<h2>${d === today ? 'Hoje' : fmtLong(d)}</h2><div class="sub">${info ? `Dia ${info.cd} do ciclo · ${info.phase.name}` : 'Marque a menstruação para definir o ciclo'}</div>
+    ${flowSeg}${body}${note}
+    ${future ? '' : `<button class="btn primary block" style="margin-top:18px" data-sheet-go="${d}">${n ? `${I.edit} Editar registro` : `${I.plus} Registrar sintomas`}</button>`}`, () => refresh());
+  scrim.querySelectorAll('[data-flow]').forEach((b) => b.addEventListener('click', () => {
+    const en = getEntry(d);
+    en.flow = b.dataset.flow;
+    en.flowSet = true;
+    cleanupEntry(d);
+    save();
+    haptic();
+    scrim.querySelectorAll('[data-flow]').forEach((x) => x.classList.toggle('on', x === b));
+    toast(b.dataset.flow === 'M' ? 'Menstruação registrada' : b.dataset.flow === 'S' ? 'Escape registrado' : 'Sem sangramento');
+  }));
+  scrim.querySelector('[data-sheet-go]')?.addEventListener('click', () => { closeSheet(true); go(`checkin?d=${d}`); });
 }
 
-function crisisCard(e) {
-  if ((e.r?.[2] ?? 0) >= 5 || (e.r?.[3] ?? 0) >= 5 || (e.r?.[1] ?? 0) >= 6) {
-    return `<div class="card crisis"><strong>Você marcou um sofrimento intenso hoje.</strong>
-      <p style="margin:6px 0 0">Se surgirem pensamentos de se machucar ou de que não vale a pena viver, procure ajuda agora: <b>CVV 188</b> (gratuito, 24 h, ou cvv.org.br), <b>SAMU 192</b> ou um pronto-socorro. Você não precisa esperar a menstruação chegar para pedir ajuda.</p></div>`;
-  }
-  return '';
+// ------------------------------------------------------------------ CHECK-IN GUIADO
+function firstStep(d) {
+  const e = S.entries[d];
+  if (!e) return 'flow';
+  const n = answered(e);
+  if (n === 0) return e.flowSet ? 'mode' : 'flow';
+  if (n >= ALL_IDS.length) return 'done';
+  return firstUnanswered(e);
 }
+function startCheckin(d) {
+  if (d > TODAY()) d = TODAY();
+  ui.ci = { d, step: firstStep(d), dir: '', ret: null, p: 0 };
+}
+function ciGo(step, dir = 'fwd') {
+  ui.ci.step = step;
+  ui.ci.dir = dir;
+  draw();
+}
+function nextAfterFlow() {
+  const e = S.entries[ui.ci.d];
+  const n = answered(e);
+  if (n >= ALL_IDS.length) return 'done';
+  if (n === 0) return 'mode';
+  return firstUnanswered(e);
+}
+const sectionOf = (id) => SECTIONS.find((s) => s.ids.includes(id))?.title || '';
+
+VIEWS.checkin = function viewCheckin() {
+  if (!ui.ci) startCheckin(parseHash().params.d || TODAY());
+  const { d, step, dir } = ui.ci;
+  const e = S.entries[d] || { r: {} };
+  const isToday = d === TODAY();
+  const total = ALL_IDS.length + 2;
+  const pos = step === 'flow' ? 0 : step === 'mode' ? 1 : step === 'done' ? total : step + 2;
+  const p = `${((pos / total) * 100).toFixed(1)}%`;
+  const prevP = ui.ci.p || '0%';
+  ui.ci.p = p;
+  const top = `<div class="ci-top"><button class="icon-btn" data-act="ci-close" aria-label="Fechar">${I.close}</button>
+    <div class="grow">${isToday ? 'Check-in de hoje' : fmtLong(d)}</div><span style="width:44px"></span></div>
+    <div class="pbar"><i style="width:${prevP}" data-w="${p}"></i></div>`;
+  let body = '';
+  let foot = '';
+  if (step === 'flow') {
+    const known = e.flowSet || answered(e) > 0;
+    const opts = [['none', 'Não', 'Sem sangramento', I.minus, 'fl0'], ['S', 'Escape', 'Só manchas ou sangramento leve', I.drop, 'flS'], ['M', 'Menstruação', 'Fluxo menstrual', I.drop, 'flM']];
+    body = `<div class="ci-kicker">Sangramento</div><div class="ci-q">${isToday ? 'Você teve sangramento hoje?' : 'Teve sangramento neste dia?'}</div>
+      <div class="ci-help">Marque “Menstruação” já no 1º dia do fluxo — é ele que marca o início de cada ciclo.</div>
+      <div class="opts">${opts.map(([v, l, s, icon, c]) => `<button class="opt big ${known && (e.flow || 'none') === v ? 'sel' : ''}" data-act="ci-flow" data-v="${v}"><span class="n ${c}">${icon}</span><span class="l">${l}<small class="muted">${s}</small></span></button>`).join('')}</div>`;
+  } else if (step === 'mode') {
+    body = `<div class="ci-kicker">Seu dia</div><div class="ci-q">Como foi o seu dia?</div>
+      <div class="ci-help">Registrar os dias tranquilos é tão importante quanto os difíceis: é a comparação entre as fases que revela o padrão.</div>
+      <div class="opts"><button class="opt big" data-act="ci-calm"><span class="n calm">${I.sun}</span><span class="l">Dia tranquilo<small class="muted">Nenhum sintoma — registra tudo como “Nenhuma”</small></span></button>
+      <button class="opt big" data-act="ci-sym"><span class="n sym">${I.cloud}</span><span class="l">Tive alguns sintomas<small class="muted">Responder item por item (24 toques rápidos)</small></span></button></div>`;
+    foot = `<button class="btn ghost" data-act="ci-back">${I.left} Voltar</button>`;
+  } else if (step === 'done') {
+    const tops = topSymptoms(e);
+    const n = answered(e);
+    body = `<div class="ci-done"><div class="badge-ok"><svg viewBox="0 0 24 24" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></div>
+      <div class="ci-q">Check-in salvo!</div><div class="ci-help">Cada dia registrado deixa sua análise mais precisa.</div></div>
+      ${n < ALL_IDS.length ? `<button class="btn block" data-act="ci-resume">Responder ${ALL_IDS.length - n} pendente(s)</button>` : ''}
+      ${tops.length ? `<div class="section-title">Destaques · toque para ajustar</div><div class="sum-list">${tops.slice(0, 8).map((it) => `<button class="sum-item" data-act="ci-jump" data-i="${ALL_IDS.indexOf(it.id)}"><span class="n v${e.r[it.id]}">${e.r[it.id]}</span><span>${esc(it.short)}</span><small>${SCALE[e.r[it.id] - 1].label}</small></button>`).join('')}</div>` : '<p class="muted" style="text-align:center">Nenhum sintoma relevante. Que bom!</p>'}
+      ${needsCrisis(e) ? crisisCard() : ''}
+      <label class="field"><span>Anotação (opcional)</span><textarea data-note="${d}" placeholder="Algo marcante? Remédios, eventos, sono…">${esc(e.note || '')}</textarea></label>`;
+    foot = '<button class="btn primary" data-act="ci-close">Concluir</button>';
+  } else {
+    const id = ALL_IDS[step];
+    const it = itemById[id];
+    const cur = e.r?.[id];
+    body = `<div class="ci-kicker">${esc(sectionOf(id))} · ${step + 1} de ${ALL_IDS.length}</div>
+      <div class="ci-q">${esc(it.text)}</div><div class="ci-help">${it.domain === 'impair' ? 'Quanto isso interferiu?' : 'Com que intensidade?'}</div>
+      <div class="opts">${SCALE.map((s) => `<button class="opt ${cur === s.v ? 'sel' : ''}" data-act="ci-rate" data-v="${s.v}"><span class="n v${s.v}">${s.v}</span><span class="l">${s.label}</span></button>`).join('')}</div>`;
+    foot = `<button class="btn ghost" data-act="ci-back">${I.left} Voltar</button><button class="btn" data-act="ci-skip">Pular</button>`;
+  }
+  return `<div class="ci">${top}<div class="ci-body ${dir}">${body}</div>${foot ? `<div class="ci-foot">${foot}</div>` : ''}</div>`;
+};
 
 // ------------------------------------------------------------------ CALENDÁRIO
-function viewCalendar() {
+VIEWS.calendario = function viewCalendar() {
   const today = TODAY();
   if (!ui.calMonth) ui.calMonth = today.slice(0, 7);
   const [y, m] = ui.calMonth.split('-').map(Number);
   const first = `${ui.calMonth}-01`;
-  const startDow = parseISO(first).getUTCDay();
-  const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const gridStart = addDays(first, -parseISO(first).getUTCDay());
+  const gridEnd = addDays(gridStart, 41);
   const onsets = findOnsets(S.entries);
-  const pred = predictNextOnset(S.entries, S.settings, today);
-  const preSet = new Set(), postSet = new Set(), predSet = new Set(), prePredSet = new Set();
-  for (const o of onsets) {
-    for (let cd = -7; cd <= -1; cd++) preSet.add(dateForCycleDay(o, cd));
-    for (let cd = 4; cd <= 10; cd++) postSet.add(dateForCycleDay(o, cd));
-  }
-  if (pred) {
-    for (let k = 0; k < (S.settings.periodLen || 5); k++) predSet.add(addDays(pred.next, k));
-    for (let cd = -7; cd <= -1; cd++) prePredSet.add(dateForCycleDay(pred.next, cd));
-  }
-  let h = `<div class="topbar"><h1>Calendário</h1></div><div class="card">
-    <div class="row between" style="margin-bottom:10px">
-      <button class="icon-btn" data-act="cal-prev" aria-label="Mês anterior">${I.left}</button>
-      <strong style="text-transform:capitalize">${MONTHS[m - 1]} ${y}</strong>
-      <button class="icon-btn" data-act="cal-next" aria-label="Próximo mês">${I.right}</button>
-    </div>
-    <div class="cal-head">${['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((d) => `<div>${d}</div>`).join('')}</div><div class="cal-grid">`;
-  for (let i = 0; i < startDow; i++) h += '<div class="cal-cell out"></div>';
-  for (let day = 1; day <= daysInMonth; day++) {
-    const d = `${ui.calMonth}-${String(day).padStart(2, '0')}`;
+  const { set: predSet, starts: predStarts } = predictedSet(gridStart, gridEnd);
+  const allStarts = [...onsets, ...predStarts].sort();
+
+  let grid = WD1.map((w) => `<div class="cal-wd">${w}</div>`).join('');
+  for (let i = 0; i < 42; i++) {
+    const d = addDays(gridStart, i);
+    if (i === 35 && d.slice(0, 7) !== ui.calMonth) break;
     const e = S.entries[d];
-    const cls = ['cal-cell'];
-    if (e?.flow === 'M') cls.push('m');
-    else if (e?.flow === 'S') cls.push('s');
-    else if (preSet.has(d)) cls.push('pre');
-    else if (postSet.has(d)) cls.push('post');
-    else if (d > today && prePredSet.has(d)) cls.push('pre-pred');
-    if (d > today && predSet.has(d) && e?.flow !== 'M') cls.push('pred');
-    if (d > today) cls.push('future');
+    const cls = ['cal-d'];
+    if (d.slice(0, 7) !== ui.calMonth) cls.push('out');
     if (d === today) cls.push('today');
-    let dot = '';
-    if (e?.r) {
-      const v = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => e.r[i]).filter((x) => typeof x === 'number');
-      if (v.length) dot = `<span class="dot s${Math.round(v.reduce((a, b) => a + b, 0) / v.length)}" title="Média emocional"></span>`;
-      else if (answered(e)) dot = '<span class="dot s2"></span>';
+    if (d > today) cls.push('future');
+    if (e?.flow === 'M') cls.push('menses');
+    else {
+      if (e?.flow === 'S') cls.push('spot');
+      if (predSet.has(d)) cls.push('pred');
+      const nx = allStarts.find((o) => o > d);
+      const pv = [...onsets].reverse().find((o) => o <= d);
+      if (nx && diffDays(d, nx) <= 7) cls.push('pre');
+      else if (pv) { const cd = cycleDayFrom(pv, d); if (cd >= 4 && cd <= 10) cls.push('post'); }
     }
-    const tag = d > today ? 'div' : 'button';
-    h += `<${tag} class="${cls.join(' ')}" ${d <= today ? `data-act="open-day" data-d="${d}"` : ''} aria-label="${d}">${day}${dot}</${tag}>`;
+    const emo = e?.r ? Math.max(0, ...[1, 2, 3, 4, 5, 6, 7, 8].map((id) => e.r[id] || 0)) : 0;
+    grid += `<button class="${cls.join(' ')}" data-act="day" data-d="${d}">${parseISO(d).getUTCDate()}${emo >= 2 ? `<i class="bar v${emo}"></i>` : ''}</button>`;
   }
-  h += `</div><div class="legend">
-    <span><i style="background:var(--menses)"></i>Menstruação</span>
-    <span><i style="background:var(--menses-soft)"></i>Escape</span>
-    <span><i style="box-shadow:inset 0 0 0 2px var(--menses)"></i>Menstruação prevista</span>
-    <span><i style="background:var(--pre)"></i>Semana pré-menstrual (−7 a −1)</span>
-    <span><i style="background:var(--post)"></i>Semana pós-menstrual (4 a 10)</span>
-    <span><i class="s5"></i>Barra: intensidade emocional média</span>
-  </div></div>`;
+  const anim = ui.calAnim ? `anim-${ui.calAnim}` : '';
+  ui.calAnim = '';
 
-  // lista de ciclos
-  const lens = [];
-  for (let i = 0; i < onsets.length; i++) lens.push(i < onsets.length - 1 ? diffDays(onsets[i], onsets[i + 1]) : null);
-  h += `<div class="section-title">Ciclos registrados</div><div class="card">`;
-  if (!onsets.length) h += '<p class="muted">Nenhum início de menstruação registrado ainda. Na tela <b>Hoje</b>, marque “Menstruação” no primeiro dia do fluxo.</p>';
-  else {
-    h += '<table class="data"><thead><tr><th>Início</th><th class="num">Duração</th></tr></thead><tbody>';
-    for (let i = onsets.length - 1; i >= 0; i--) h += `<tr><td>${fmtDate(onsets[i])}</td><td class="num">${lens[i] ? lens[i] + ' dias' : 'atual'}</td></tr>`;
-    h += '</tbody></table>';
-    if (pred) h += `<p style="margin-top:10px"><small>Próxima menstruação prevista: <b>${fmtDate(pred.next)}</b> (ciclo de ${pred.len} dias${pred.observed ? `, média de ${pred.observed} ciclo${pred.observed > 1 ? 's' : ''}` : ', valor informado'}).</small></p>`;
+  const lens = cycleLengths(onsets);
+  const periodLens = onsets.map((o) => { let k = 0; while (['M', 'S'].includes(S.entries[addDays(o, k)]?.flow)) k++; return Math.max(k, 1); });
+  const info = cycleInfo(today);
+  const rows = onsets.map((o, i) => ({ o, len: i < onsets.length - 1 ? diffDays(o, onsets[i + 1]) : null, pl: periodLens[i] }));
+  const scale = Math.max(35, ...lens, info?.cd || 0);
+  const w = (x) => `${((Math.max(0, x) / scale) * 100).toFixed(1)}%`;
+  let cyc = '';
+  for (const r of rows.slice(-6).reverse()) {
+    const L = r.len ?? diffDays(r.o, today) + 1;
+    cyc += `<div class="cyc"><b>${fmtShort(r.o)}</b><div class="cyc-bar"><i style="left:0;width:${w(L)};background:var(--ring-mid)"></i>
+      <i class="m" style="left:0;width:${w(Math.min(r.pl, L))}"></i>${r.len ? `<i class="p" style="left:${w(r.len - 7)};width:${w(7)}"></i>` : ''}</div>
+      <span class="len">${r.len ? `${r.len} dias` : 'atual'}</span></div>`;
   }
-  h += '</div>';
-  return h;
-}
+  const avgLen = lens.length ? Math.round(mean(lens)) : null;
+  const avgPer = periodLens.length ? Math.round(mean(periodLens)) : null;
 
-// ------------------------------------------------------------------ GRÁFICOS
+  return `<div class="view stagger">
+    <div class="head"><div class="grow"><h1>Calendário</h1></div><button class="icon-btn" data-act="cal-today" aria-label="Ir para hoje">${I.cal}</button></div>
+    <div class="card">
+      <div class="cal-head"><button class="icon-btn" data-act="cal-prev" aria-label="Mês anterior">${I.left}</button><h2>${MONTHS[m - 1]} ${y}</h2><button class="icon-btn" data-act="cal-next" aria-label="Próximo mês">${I.right}</button></div>
+      <div class="cal-grid ${anim}">${grid}</div>
+      <div class="legend"><span><i class="lg-box" style="background:var(--coral)"></i>menstruação</span><span><i class="lg-box" style="outline:2px dashed var(--coral);outline-offset:-2px"></i>prevista</span>
+      <span><i class="lg-box" style="background:var(--tide-soft)"></i>semana pré</span><span><i class="lg-box" style="background:var(--foam-soft)"></i>semana pós</span>
+      <span><i class="lg-line" style="--c:var(--s5)"></i>intensidade emocional</span></div>
+    </div>
+    <div class="card"><div class="card-head"><h2>Seus ciclos</h2></div>
+      <div class="stats" style="margin:0 0 16px"><div><b data-count="${avgLen || 0}">${avgLen ?? '—'}</b><span>ciclo médio (dias)</span></div><div><b data-count="${avgPer || 0}">${avgPer ?? '—'}</b><span>menstruação (dias)</span></div><div><b data-count="${onsets.length}">${onsets.length}</b><span>ciclos registrados</span></div></div>
+      ${cyc ? `<div class="cycles">${cyc}</div><div class="legend"><span><i class="lg-box" style="background:var(--coral)"></i>sangramento</span><span><i class="lg-box" style="background:var(--tide)"></i>7 dias antes da menstruação</span></div>` : '<p class="muted" style="margin:0">Marque o primeiro dia da menstruação para começar o histórico.</p>'}
+    </div></div>`;
+};
+
+// ------------------------------------------------------------------ PADRÕES
+const TONE = { neutral: 'info', strong: 'alert', mid: 'warn', soft: 'ok' };
 function signalOptions() {
-  let o = `<option value="core" ${ui.signal === 'core' ? 'selected' : ''}>Média dos itens emocionais (1a–4b)</option><optgroup label="Domínios do DSM-5 (maior nota do dia)">`;
-  for (const d of DOMAINS) o += `<option value="d:${d.key}" ${ui.signal === 'd:' + d.key ? 'selected' : ''}>${esc(d.name)}${d.core ? ' ★' : ''}</option>`;
-  o += '</optgroup><optgroup label="Itens do DRSP">';
-  for (const it of ITEMS) o += `<option value="i:${it.id}" ${ui.signal === 'i:' + it.id ? 'selected' : ''}>${esc(it.code)} — ${esc(it.short)}</option>`;
-  return o + '</optgroup>';
+  const o = [['core', 'Emocionais centrais']];
+  for (const d of DOMAINS) o.push(['d:' + d.key, d.name]);
+  for (const it of ITEMS.filter((i) => i.id <= 21)) o.push(['i:' + it.id, it.short]);
+  return o;
 }
-function signalMet(c, signal) {
-  if (!c.sufficient) return null;
-  if (signal === 'core') return c.coreMeets;
-  if (signal.startsWith('d:')) return c.domains[signal.slice(2)]?.meets ?? null;
-  const id = Number(signal.slice(2));
-  return id <= 21 ? c.items[id].meets : null;
+const signalLabel = (sig) => signalOptions().find(([k]) => k === sig)?.[1] || '';
+const signalChips = () => `<div class="chip-scroll">${signalOptions().map(([k, l]) => `<button class="chip ${ui.signal === k ? 'on' : ''}" data-act="signal" data-s="${k}">${esc(l)}</button>`).join('')}</div>`;
+function signalMet(c, sig) {
+  if (sig === 'core') return DOMAINS.filter((d) => d.core).some((d) => c.domains[d.key].meets);
+  if (sig.startsWith('d:')) return c.domains[sig.slice(2)].meets;
+  return c.items[Number(sig.slice(2))].meets;
 }
-
-function viewCharts() {
-  const today = TODAY();
-  const res = analyzeAll(S.entries, today);
-  const fn = signalFn(S.entries, ui.signal);
-  let h = `<div class="topbar"><h1>Gráficos</h1></div>
-    <div class="card"><label class="field" style="margin:0"><span>Sintoma</span><select data-act="signal">${signalOptions()}</select></label></div>`;
-  h += `<div class="section-title">Pré × pós-menstrual por ciclo</div>`;
-  if (!res.cycles.length) {
-    h += `<div class="card"><p class="muted">Os gráficos aparecem quando houver registros na semana antes e depois de um início de menstruação.</p></div>`;
-  } else {
-    h += `<div class="card">`;
-    const cycles = [...res.cycles].reverse().slice(0, 6);
-    cycles.forEach((c, idx) => {
-      h += cpassPanel(S.entries, c.onset, fn, {
-        title: `Ciclo iniciado em ${fmtShort(c.onset)}`,
-        subtitle: `pré: ${c.coverage.pre}/7 dias · pós: ${c.coverage.post}/7 dias`,
-        met: signalMet(c, ui.signal),
-      });
-      if (idx < cycles.length - 1) h += '<hr style="border:0;border-top:1px solid var(--line);margin:8px 0">';
-    });
-    h += CHART_LEGEND + '</div>';
-  }
-  // mapa diário
-  const dates = Object.keys(S.entries).sort();
-  h += `<div class="section-title">Mapa diário</div><div class="card">
-    <div class="seg" style="margin-bottom:12px">
-      ${[42, 90, 180].map((n) => `<button data-act="heat" data-v="${n}" class="${ui.heatRange === n ? 'on' : ''}">${n === 42 ? '6 semanas' : n === 90 ? '3 meses' : '6 meses'}</button>`).join('')}
-    </div>`;
-  if (!dates.length) h += '<p class="muted">Sem registros ainda.</p>';
-  else {
-    const from = [dates[0], addDays(today, -ui.heatRange + 1)].sort()[1];
-    h += heatmap(S.entries, from, today, res.onsets);
-    h += `<div class="legend"><span><i class="s1"></i>1</span><span><i class="s2"></i>2</span><span><i class="s3"></i>3</span><span><i class="s4"></i>4</span><span><i class="s5"></i>5</span><span><i class="s6"></i>6</span><span><i style="background:var(--menses)"></i>menstruação</span><span>número ao lado da data = dia do ciclo</span></div>`;
-  }
-  h += '</div>';
-  return h;
+function domainRowsFor(cycles) {
+  return DOMAINS.map((d) => {
+    const ids = ITEMS.filter((i) => i.domain === d.key).map((i) => i.id);
+    const pre = [], post = [];
+    let met = 0;
+    for (const c of cycles) {
+      const p = ids.map((id) => c.items[id].preMean).filter((v) => v != null);
+      const q = ids.map((id) => c.items[id].postMean).filter((v) => v != null);
+      if (p.length) pre.push(Math.max(...p));
+      if (q.length) post.push(Math.max(...q));
+      if (c.domains[d.key].meets) met++;
+    }
+    return { name: d.name, core: d.core, pre: mean(pre), post: mean(post), met: met ? `${met}/${cycles.length} ciclos` : '' };
+  });
 }
 
-// ------------------------------------------------------------------ RESULTADO
-function domainRows(c) {
-  let h = '<div class="domain-grid">';
-  for (const d of DOMAINS) {
-    const st = c.domains[d.key];
-    const mk = st.meets ? '<span class="mark y" title="Cumpre critérios">✓</span>' : st.pme ? '<span class="mark p" title="Piora pré-menstrual sem remissão">~</span>' : '<span class="mark n">–</span>';
-    h += `<span>${esc(d.name)}${d.core ? ' <small>★</small>' : ''}</span>${mk}`;
-  }
-  return h + '</div>';
-}
-function itemTable(c) {
-  let h = '<table class="data"><thead><tr><th>Item</th><th class="num">Pré</th><th class="num">Pós</th><th class="num">Δ%</th><th class="num">Máx pré/pós</th><th></th></tr></thead><tbody>';
-  for (const it of ITEMS) {
-    const x = c.items[it.id];
-    h += `<tr><td>${esc(it.code)} ${esc(it.short)}</td><td class="num">${fmtNum(x.preMean)}</td><td class="num">${fmtNum(x.postMean)}</td><td class="num">${x.pct == null ? '—' : Math.round(x.pct) + '%'}</td><td class="num">${x.preMax ?? '—'}/${x.postMax ?? '—'}</td><td>${it.id <= 21 && it.domain ? (x.meets ? '✓' : x.pme ? '~' : '') : '<small>n/a</small>'}</td></tr>`;
-  }
-  return h + '</tbody></table>';
-}
-
-function viewResult() {
+VIEWS.padroes = function viewPatterns(params) {
+  if (params.t) ui.ptab = params.t;
   const today = TODAY();
   const res = analyzeAll(S.entries, today);
   const st = STATUS_TEXT[res.status];
-  let h = `<div class="topbar"><h1>Resultado</h1></div>
-    <div class="status ${st.tone}"><h2>${esc(st.title)}</h2><p style="margin:0">${esc(st.body)}</p></div>`;
-  if (res.status !== 'insufficient' && res.pmeFlag && res.status !== 'PME') {
-    h += `<div class="card crisis"><strong>Atenção:</strong> em ${res.nPME} ciclo(s), algum sintoma emocional piorou antes da menstruação mas não remitiu na semana seguinte (marcado com “~”). Isso pode indicar exacerbação pré-menstrual de outra condição.</div>`;
+  const days = Object.values(S.entries).filter((x) => answered(x) > 0).length;
+  let h = `<div class="view stagger">
+    <div class="head"><div class="grow"><h1>Padrões</h1></div><a class="icon-btn" href="#/relatorio" aria-label="Relatório">${I.file}</a></div>
+    <div class="status-hero ${TONE[st.tone] || 'info'}"><span class="tag">Análise C-PASS · DSM-5-TR</span><h2>${esc(st.title)}</h2><p>${esc(st.body)}</p>
+      <div class="stats"><div><b data-count="${res.analyzable}">${res.analyzable}</b><span>ciclos analisáveis (mín. 2)</span></div><div><b data-count="${res.nPMDD}">${res.nPMDD}</b><span>compatíveis com TDPM</span></div><div><b data-count="${days}">${days}</b><span>dias registrados</span></div></div></div>`;
+  if (!res.onsets.length || days < 3) {
+    return h + `<div class="card empty"><div class="art">${logoSVG(true)}</div><h2>Seus gráficos aparecem aqui</h2><p>Faça o check-in diário e marque a menstruação. Com alguns dias registrados você já vê as primeiras curvas.</p><a class="btn primary" href="#/checkin">${I.plus} Fazer check-in</a></div></div>`;
   }
-  h += `<div class="card"><div class="kpis" style="margin:0">
-    <div class="kpi"><b>${res.analyzable}</b><span>ciclos analisáveis</span></div>
-    <div class="kpi"><b>${res.nPMDD}</b><span>ciclos compatíveis com TDPM</span></div>
-    <div class="kpi"><b>${res.nMRMD}</b><span>com sintoma emocional cíclico</span></div></div>
-    <p style="margin:12px 0 0"><small>Um ciclo é analisável quando há pelo menos 4 dias registrados na semana pré-menstrual (dias −7 a −1) e 4 na pós-menstrual (dias 4 a 10).</small></p></div>`;
+  const tabs = [['geral', 'Visão geral'], ['ciclos', 'Ciclos'], ['sintomas', 'Sintomas'], ['mapa', 'Mapa']];
+  h += `<div class="seg">${tabs.map(([k, l]) => `<button class="${ui.ptab === k ? 'on' : ''}" data-act="ptab" data-t="${k}">${l}</button>`).join('')}</div><div class="tab-pane">`;
+  const analyzable = res.cycles.filter((c) => c.sufficient);
+  const withData = res.cycles.filter((c) => c.coverage.pre + c.coverage.post > 0);
+  const fn = signalFn(S.entries, ui.signal);
 
-  h += '<div class="section-title">Ciclo a ciclo</div>';
-  if (!res.cycles.length) h += '<div class="card"><p class="muted">Ainda não há ciclos com registros ao redor da menstruação.</p></div>';
-  for (const c of [...res.cycles].reverse()) {
-    h += `<div class="card"><div class="row between wrap"><h3 style="margin:0">Menstruação em ${fmtDate(c.onset)}</h3><span class="chip ${c.diagnosis === 'PMDD' ? 'pre' : c.diagnosis === 'MRMD' ? 'warn' : ''}">${esc(CYCLE_DX_TEXT[c.diagnosis])}</span></div>
-      <small>Registros: ${c.coverage.pre}/7 dias pré · ${c.coverage.post}/7 dias pós${c.sufficient ? ` · ${c.count} domínio(s) cumprem critérios` : ''}${c.sufficient && c.impairment ? ' · com prejuízo funcional pré-menstrual' : ''}</small>`;
-    if (c.sufficient) {
-      h += domainRows(c);
-      h += `<details><summary>Detalhes por item</summary>${itemTable(c)}</details>`;
+  if (ui.ptab === 'geral') {
+    const prof = averageProfile(res.onsets, fn);
+    const preV = mean(prof.filter((p) => p.cd >= -7 && p.cd <= -1 && p.mean != null).map((p) => p.mean));
+    const postV = mean(prof.filter((p) => p.cd >= 4 && p.cd <= 10 && p.mean != null).map((p) => p.mean));
+    let insight = '';
+    if (preV != null && postV != null) {
+      const diff = preV - postV;
+      insight = diff >= 0.5 ? `Na semana pré-menstrual, a intensidade média fica <b>${fmtNum(diff)} ponto(s) acima</b> da semana pós-menstrual.`
+        : diff <= -0.5 ? 'Aqui os sintomas ficam <b>mais intensos depois</b> da menstruação do que antes.' : 'Não há grande diferença entre a semana pré e a pós-menstrual.';
     }
-    h += '</div>';
+    h += signalChips();
+    h += `<div class="card"><div class="card-head"><div><h2>Seu ciclo em média</h2><small>${esc(signalLabel(ui.signal))} · ${plural(res.onsets.length, 'ciclo', 'ciclos')}</small></div></div>
+      ${profileChart(prof)}<p style="margin:10px 0 0;font-size:14px">${insight}</p>
+      <div class="legend"><span>dias antes (−) e depois do 1º dia da menstruação</span><span><i class="lg-dash"></i>4 = intensidade média</span></div></div>`;
+    const base = analyzable.length ? analyzable : withData;
+    h += `<div class="card"><div class="card-head"><div><h2>Antes × depois</h2><small>Grupos de sintomas do DSM-5 · ${analyzable.length ? plural(analyzable.length, 'ciclo analisável', 'ciclos analisáveis') : 'dados parciais'}</small></div></div>
+      ${domainBars(domainRowsFor(base))}
+      <div class="legend"><span><i class="lg-line" style="--c:var(--tide)"></i>semana pré (−7 a −1)</span><span><i class="lg-line" style="--c:var(--foam)"></i>semana pós (4 a 10)</span></div></div>`;
+  } else if (ui.ptab === 'ciclos') {
+    h += signalChips();
+    const list = [...withData].reverse();
+    if (!list.length) h += '<div class="card"><p class="muted" style="margin:0">Ainda não há ciclos com registros nas semanas pré e pós-menstrual.</p></div>';
+    for (const c of list) {
+      const tr = activeTreatments(c.onset);
+      const chips = tr.length ? `<div style="margin:-2px 0 8px">${tr.map((t) => `<span class="treat-band">${esc(t.name)}</span>`).join('')}</div>` : '';
+      const sub = c.sufficient ? CYCLE_DX_TEXT[c.diagnosis] || 'Sem padrão pré-menstrual' : `Dados insuficientes (pré ${c.coverage.pre}/7 · pós ${c.coverage.post}/7 dias)`;
+      h += cpassPanel(S.entries, c.onset, fn, { title: `Ciclo de ${fmtShort(c.onset)}`, subtitle: sub, met: c.sufficient ? signalMet(c, ui.signal) : null, chips });
+      if (c.sufficient) {
+        h += `<details class="article" style="margin-top:-6px"><summary><div class="t"><b style="font-size:14px">Grupos de sintomas neste ciclo</b><small class="muted">${c.count} de 11 cumprem os critérios</small></div>${sized(I.right, 20, 'class="chev"')}</summary>
+          <div class="body"><div class="dx-grid">${DOMAINS.map((d) => `<div class="dx ${c.domains[d.key].meets ? 'met' : c.domains[d.key].pme ? 'pme' : ''}"><i>${c.domains[d.key].meets ? '✓' : c.domains[d.key].pme ? '~' : ''}</i>${esc(d.name)}</div>`).join('')}</div>
+          <p class="ref" style="margin:10px 0 0">✓ cumpre o C-PASS · ~ piora antes, sem melhora depois</p></div></details>`;
+      }
+    }
+    h += CHART_LEGEND;
+  } else if (ui.ptab === 'sintomas') {
+    h += signalChips();
+    h += `<div class="card"><div class="card-head"><div><h2>${esc(signalLabel(ui.signal))}</h2><small>Todos os ciclos sobrepostos</small></div></div>${overlayChart(res.onsets, fn)}
+      <div class="legend"><span><i class="lg-line" style="--c:var(--muted)"></i>cada ciclo</span><span><i class="lg-line" style="--c:var(--tide)"></i>média</span><span><i class="lg-dash"></i>4 = média</span></div></div>`;
+    const base = analyzable.length ? analyzable : withData;
+    const rank = ITEMS.filter((i) => i.id <= 21).map((it) => {
+      const xs = base.map((c) => c.items[it.id]);
+      const pre = mean(xs.map((x) => x.preMean).filter((v) => v != null));
+      const post = mean(xs.map((x) => x.postMean).filter((v) => v != null));
+      return { it, pre, post, d: pre != null && post != null ? pre - post : null };
+    }).filter((x) => x.d != null).sort((a, b) => b.d - a.d).slice(0, 6);
+    if (rank.length) {
+      const wv = (v) => `${(((v - 1) / 5) * 100).toFixed(1)}%`;
+      h += `<div class="card"><h2>O que mais muda antes da menstruação</h2><p class="muted" style="font-size:13px">Diferença média entre a semana pré e a pós. Toque para ver o gráfico.</p>
+        <div class="dbars">${rank.map((r, i) => `<button class="dbar" style="--i:${i};text-align:left;width:100%" data-act="signal" data-s="i:${r.it.id}"><div class="dbar-head"><span>${esc(r.it.short)}</span><span class="badge ${r.d >= 1 ? 'ok' : ''} sm">${r.d >= 0 ? '+' : ''}${fmtNum(r.d)}</span></div>
+        <div class="dbar-track"><i class="pre" style="--w:${wv(r.pre)}"></i><b>${fmtNum(r.pre)}</b></div><div class="dbar-track"><i class="post" style="--w:${wv(r.post)}"></i><b>${fmtNum(r.post)}</b></div></button>`).join('')}</div></div>`;
+    }
+  } else {
+    const from = addDays(today, -(ui.heat - 1));
+    h += `<div class="seg">${[[42, '6 semanas'], [90, '3 meses']].map(([v, l]) => `<button class="${ui.heat === v ? 'on' : ''}" data-act="heat" data-v="${v}">${l}</button>`).join('')}</div>
+      <div class="card"><h2>Mapa diário</h2><p class="muted" style="font-size:13px">Como o diário em papel: cada linha é um dia, cada coluna um item.</p>${heatmap(S.entries, from, today, res.onsets)}${HEAT_LEGEND}</div>`;
   }
-  h += `<div class="card"><details><summary>Como o resultado é calculado</summary>
-    <p style="margin-top:8px">Seguimos o C-PASS (Eisenlohr-Moul et al., 2017). Para cada item, em cada ciclo: nota máxima pré-menstrual ≥ 4; pelo menos 2 dias pré-menstruais ≥ 4; média pré-menstrual pelo menos 30% acima da pós-menstrual (em relação à faixa da escala que você usa, isto é, sua maior nota − 1); e nenhuma nota acima de 3 na semana pós-menstrual. Um domínio cumpre se ao menos um de seus itens cumpre. ★ = sintoma emocional central. “~” = piora pré-menstrual sem remissão pós-menstrual.</p>
-    <p>Dor de cabeça e os itens de impacto não entram na contagem de domínios do DSM-5, mas aparecem nos detalhes.</p></details>
-    <p style="margin:10px 0 0"><small><b>Importante:</b> este resultado organiza seus registros, mas não é um diagnóstico. O diagnóstico de TDPM exige avaliação clínica, que inclui descartar outras condições (critério E).</small></p></div>
-    <a class="btn primary block" href="#/relatorio">${I.doc} Gerar relatório para o médico</a>`;
-  return h;
-}
+  return h + '</div></div>';
+};
 
 // ------------------------------------------------------------------ MAIS
-function viewMore() {
-  return `<div class="topbar"><h1>Mais</h1></div>
-  <div class="card list">
-    <a href="#/relatorio"><span class="ico">${I.doc}</span><span>Relatório para o médico<small class="muted">Resumo, gráficos e tabela para imprimir ou salvar em PDF</small></span></a>
-    <a href="#/saber"><span class="ico">${I.book}</span><span>Saber mais sobre TDPM<small class="muted">Critérios, por que registrar, tratamentos, quando buscar ajuda</small></span></a>
-    <a href="#/ajustes"><span class="ico">${I.gear}</span><span>Ajustes<small class="muted">Ciclo, lembrete, nome</small></span></a>
-    ${installEvt ? `<button data-act="install"><span class="ico">${I.phone}</span><span>Instalar na tela inicial<small class="muted">Use como um aplicativo, inclusive sem internet</small></span></button>` : `<div style="padding:14px 4px;border-top:1px solid var(--line)"><span class="row"><span class="ico">${I.phone}</span><span><b>Instalar no celular</b><small class="muted" style="display:block">iPhone: no Safari, toque em Compartilhar → “Adicionar à Tela de Início”. Android: no Chrome, menu ⋮ → “Instalar app”.</small></span></span></div>`}
-  </div>
-  <div class="section-title">Seus dados</div>
-  <div class="card list">
-    <button data-act="export-csv"><span class="ico">${I.table}</span><span>Exportar planilha (CSV)<small class="muted">Para análise ou para enviar ao profissional</small></span></button>
-    <button data-act="export-json"><span class="ico">${I.save}</span><span>Fazer backup<small class="muted">Arquivo para restaurar em outro aparelho</small></span></button>
-    <button data-act="import-json"><span class="ico">${I.upload}</span><span>Restaurar backup</span></button>
-    <button data-act="load-demo"><span class="ico">${I.spark}</span><span>Ver com dados de exemplo<small class="muted">Substitui os registros atuais</small></span></button>
-    <button data-act="wipe" style="color:var(--menses)"><span class="ico" style="background:var(--menses-soft);color:var(--menses)">${I.trash}</span><span>Apagar todos os dados</span></button>
-  </div>
-  <input type="file" id="import-file" accept="application/json,.json" class="hidden">
-  <p class="center muted" style="font-size:.8rem;margin-top:16px">Seus registros ficam apenas neste aparelho — nada é enviado para servidores.<br>Instrumento: DRSP (Endicott, Nee & Harrison). Análise: C-PASS (Eisenlohr-Moul et al.).</p>`;
+function li(href, icon, cls, title, sub = '', act = '') {
+  const inner = `<i class="ic ${cls}">${icon}</i><span class="t">${title}${sub ? `<small class="muted">${sub}</small>` : ''}</span>${chev}`;
+  return href ? `<a href="${href}">${inner}</a>` : `<button ${act}>${inner}</button>`;
 }
-
-function viewLearn() {
-  return `<div class="topbar"><a class="icon-btn" href="#/mais" aria-label="Voltar">${I.left}</a><h1 class="grow">Saber mais</h1></div>${LEARN_HTML}`;
-}
-
-function viewSettings() {
-  const s = S.settings;
-  return `<div class="topbar"><a class="icon-btn" href="#/mais" aria-label="Voltar">${I.left}</a><h1 class="grow">Ajustes</h1></div>
-  <div class="card">
-    <label class="field"><span>Nome (aparece só no relatório)</span><input type="text" data-set="name" value="${esc(s.name)}" placeholder="Opcional"></label>
-    <label class="field"><span>Duração habitual do ciclo (dias)</span><input type="number" min="18" max="60" data-set="cycleLen" value="${s.cycleLen}"></label>
-    <label class="field"><span>Duração habitual da menstruação (dias)</span><input type="number" min="1" max="10" data-set="periodLen" value="${s.periodLen}"></label>
-    <label class="field"><span>Horário do lembrete diário</span><input type="time" data-set="reminder" value="${esc(s.reminder)}"></label>
-    <small>A duração do ciclo é usada até haver ciclos registrados; depois, o app usa a média dos seus últimos ciclos. O lembrete aparece ao abrir o app após esse horário.</small>
+VIEWS.mais = function viewMore() {
+  const dates = Object.keys(S.entries).sort();
+  const days = Object.values(S.entries).filter((x) => answered(x) > 0).length;
+  const name = (S.settings.name || '').trim();
+  const tr = (S.settings.treatments || []).length;
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  return `<div class="view stagger">
+    <div class="head"><div class="grow"><h1>Mais</h1></div></div>
+    <a class="card profile" href="#/ajustes" style="text-decoration:none;color:inherit"><span class="avatar">${avatarInner(24)}</span>
+      <div class="grow"><h3>${name ? esc(name) : 'Seu perfil'}</h3><small>${days ? `${plural(days, 'dia registrado', 'dias registrados')} · desde ${fmtFull(dates[0])}` : 'Toque para ajustar seu ciclo'}</small></div>${chev}</a>
+    <div class="section-title">Acompanhamento</div>
+    <div class="list">
+      ${li('#/relatorio', I.file, 'qi-primary', 'Relatório para consulta', 'Resumo para levar ao médico (PDF)')}
+      ${li('#/tratamentos', I.pill, 'qi-sun', 'Tratamentos', tr ? plural(tr, 'tratamento registrado', 'tratamentos registrados') : 'Compare ciclos antes e depois')}
+      ${li('#/aprender', I.book, 'qi-tide', 'Aprender', 'TDPM, critérios e tratamentos')}
+    </div>
+    <div class="section-title">Preferências</div>
+    <div class="list">
+      ${li('#/ajustes', I.gear, 'qi-primary', 'Ciclo e perfil', `Ciclo de ${S.settings.cycleLen} dias · menstruação de ${S.settings.periodLen}`)}
+      <label><i class="ic qi-tide">${I.bell}</i><span class="t">Lembrete diário<small class="muted">Aviso ao abrir o app depois deste horário</small></span><input type="time" value="${esc(S.settings.reminder || '')}" data-set="reminder"></label>
+      <label><i class="ic qi-foam">${I.moon}</i><span class="t">Aparência</span><select data-set="theme">${[['auto', 'Automática'], ['light', 'Clara'], ['dark', 'Escura']].map(([v, l]) => `<option value="${v}" ${S.settings.theme === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      ${standalone ? '' : installEvt ? li('', I.mobile, 'qi-coral', 'Instalar o app', 'Adicionar à tela inicial', 'data-act="install"') : li('', I.mobile, 'qi-coral', 'Instalar o app', isIOS ? 'Safari: Compartilhar → Adicionar à Tela de Início' : 'Use offline, como um app', 'data-act="install-help"')}
+    </div>
+    <div class="section-title">Seus dados</div>
+    <div class="list">
+      ${li('', I.down, 'qi-primary', 'Exportar planilha (CSV)', 'Abre no Excel ou Planilhas', 'data-act="csv"')}
+      ${li('', I.db, 'qi-foam', 'Fazer backup', 'Arquivo .json com tudo', 'data-act="backup"')}
+      ${li('', I.up, 'qi-tide', 'Restaurar backup', 'Substitui os dados atuais', 'data-act="restore"')}
+      ${!days || S.settings.demo ? li('', I.sparkle, 'qi-sun', 'Carregar dados de exemplo', '4 ciclos fictícios para explorar', 'data-act="demo"') : ''}
+      ${li('', I.trash, 'qi-coral', 'Apagar todos os dados', 'Não pode ser desfeito', 'data-act="wipe"')}
+    </div>
+    <input type="file" id="restore-file" accept="application/json,.json" hidden>
+    <div class="section-title">Ajuda</div>
+    ${crisisCard('Precisa de ajuda agora?')}
+    <div class="card flat"><div class="row" style="align-items:flex-start"><div style="width:44px;height:44px;border-radius:14px;overflow:hidden;flex:none">${logoSVG()}</div>
+      <div><b>Entremarés</b> <small>versão ${VERSION}</small><p style="font-size:13px;margin:4px 0 0" class="muted">Seus dados ficam só neste aparelho. O app organiza o autorregistro (DRSP + C-PASS) e <b>não substitui</b> a avaliação de um profissional de saúde.</p></div></div></div>
   </div>`;
+};
+
+const subHead = (title, back, extra = '') => `<div class="head"><a class="icon-btn" href="#/${back}" aria-label="Voltar">${I.left}</a><div class="grow"><h1>${title}</h1></div>${extra}</div>`;
+
+VIEWS.ajustes = function viewSettings() {
+  const s = S.settings;
+  return `<div class="view stagger">${subHead('Ciclo e perfil', 'mais')}
+    <div class="card"><label class="field"><span>Como quer ser chamada? (opcional)</span><input type="text" id="set-name" value="${esc(s.name)}" maxlength="40" placeholder="Seu nome"></label>
+    <div class="grid2"><label class="field"><span>Ciclo (dias)</span><input type="number" id="set-cycle" min="18" max="60" value="${s.cycleLen}"></label>
+    <label class="field"><span>Menstruação (dias)</span><input type="number" id="set-period" min="1" max="12" value="${s.periodLen}"></label></div>
+    <label class="field"><span>Início da última menstruação</span><input type="date" id="set-last" value="${s.lastPeriod || ''}" max="${TODAY()}"></label>
+    <p class="muted" style="font-size:13px">Depois de alguns ciclos registrados, as previsões passam a usar a média dos seus ciclos reais.</p>
+    <button class="btn primary block" data-act="save-settings">Salvar</button></div></div>`;
+};
+
+VIEWS.tratamentos = function viewTreatments() {
+  const list = [...(S.settings.treatments || [])].sort((a, b) => (b.start || '').localeCompare(a.start || ''));
+  return `<div class="view stagger">${subHead('Tratamentos', 'mais', `<button class="icon-btn" data-act="tr-add" aria-label="Adicionar">${I.plus}</button>`)}
+    <div class="card flat"><p style="margin:0;font-size:14px">Registre remédios, anticoncepcionais ou terapia para ver, em <b>Padrões → Ciclos</b>, quais ciclos aconteceram durante cada tratamento. Converse com seu médico antes de iniciar ou parar qualquer tratamento.</p></div>
+    ${list.length ? `<div class="list">${list.map((t) => `<div class="li"><i class="ic qi-sun">${I.pill}</i><span class="t">${esc(t.name)}${t.dose ? ` · ${esc(t.dose)}` : ''}<small class="muted">${t.start ? `desde ${fmtFull(t.start)}` : ''}${t.end ? ` até ${fmtFull(t.end)}` : ' · em uso'}</small></span><button class="icon-btn" style="box-shadow:none;background:var(--surface-2)" data-act="tr-del" data-id="${t.id}" aria-label="Remover">${sized(I.trash, 18)}</button></div>`).join('')}</div>`
+      : `<div class="card empty"><div class="art" style="background:var(--sun-soft);display:grid;place-items:center;color:var(--sun)">${sized(I.pill, 48)}</div><h2>Nenhum tratamento</h2><p>Adicione o primeiro para comparar seus ciclos.</p><button class="btn primary" data-act="tr-add">${I.plus} Adicionar tratamento</button></div>`}
+  </div>`;
+};
+function openTreatmentSheet() {
+  const scrim = openSheet(`<h2>Novo tratamento</h2><div class="sub">Ex.: sertralina, anticoncepcional, terapia</div>
+    <label class="field"><span>Nome</span><input type="text" id="tr-name" maxlength="60" placeholder="Nome do tratamento"></label>
+    <label class="field"><span>Dose / esquema (opcional)</span><input type="text" id="tr-dose" maxlength="60" placeholder="Ex.: 50 mg, só na fase lútea"></label>
+    <div class="grid2"><label class="field"><span>Início</span><input type="date" id="tr-start" value="${TODAY()}"></label><label class="field"><span>Fim (opcional)</span><input type="date" id="tr-end"></label></div>
+    <button class="btn primary block" id="tr-save">Salvar</button>`);
+  scrim.querySelector('#tr-save').addEventListener('click', () => {
+    const name = scrim.querySelector('#tr-name').value.trim();
+    if (!name) { toast('Dê um nome ao tratamento'); return; }
+    S.settings.treatments = [...(S.settings.treatments || []), { id: Date.now().toString(36), name, dose: scrim.querySelector('#tr-dose').value.trim(), start: scrim.querySelector('#tr-start').value || TODAY(), end: scrim.querySelector('#tr-end').value || '' }];
+    save();
+    closeSheet();
+    toast('Tratamento adicionado');
+    refresh();
+  });
 }
+
+VIEWS.aprender = function viewLearn(params) {
+  return `<div class="view stagger">${subHead('Aprender', 'mais')}
+    ${ARTICLES.map((a) => `<details class="article" ${params.a === a.id ? 'open' : ''}><summary><div class="t"><span class="tag">${esc(a.tag)}</span><b>${esc(a.title)}</b><small class="muted">${esc(a.lead)}</small></div>${sized(I.right, 20, 'class="chev"')}</summary><div class="body">${a.html}</div></details>`).join('')}
+    ${crisisCard('Precisa de ajuda agora?')}</div>`;
+};
 
 // ------------------------------------------------------------------ RELATÓRIO
-function viewReport() {
+VIEWS.relatorio = function viewReport() {
   const today = TODAY();
   const res = analyzeAll(S.entries, today);
   const st = STATUS_TEXT[res.status];
   const dates = Object.keys(S.entries).sort();
   const lens = cycleLengths(res.onsets);
-  let h = `<div class="topbar no-print"><a class="icon-btn" href="#/mais" aria-label="Voltar">${I.left}</a><h1 class="grow">Relatório</h1><button class="btn primary sm" data-act="print">Imprimir / PDF</button></div>
-  <div class="report">
-  <div class="card"><h1>Registro diário de sintomas pré-menstruais (DRSP)</h1>
-    <p>${S.settings.name ? `<b>${esc(S.settings.name)}</b> · ` : ''}Gerado em ${fmtDate(today)}${dates.length ? ` · Período: ${fmtDate(dates[0])} a ${fmtDate(dates[dates.length - 1])}` : ''}</p>
-    <p><small>${Object.values(S.entries).filter((x) => answered(x) > 0).length} dias com registro · ${res.onsets.length} início(s) de menstruação${lens.length ? ` · ciclo médio ${Math.round(lens.reduce((a, b) => a + b, 0) / lens.length)} dias (${Math.min(...lens)}–${Math.max(...lens)})` : ''}</small></p></div>
-  <div class="status ${st.tone}"><h2>${esc(st.title)}</h2><p style="margin:0">${esc(st.body)}</p>
-    <p style="margin:8px 0 0"><small>Ciclos analisáveis: ${res.analyzable} · compatíveis com TDPM: ${res.nPMDD} · com sintoma emocional central cíclico: ${res.nMRMD} · com piora sem remissão (PME): ${res.nPME}</small></p></div>`;
-
   const analyzable = res.cycles.filter((c) => c.sufficient);
+  let h = `<div class="view">${subHead('Relatório', 'padroes', '<button class="btn primary sm no-print" data-act="print">Imprimir / PDF</button>')}<div class="report">
+  <div class="card"><div class="row" style="margin-bottom:10px"><div style="width:40px;height:40px;border-radius:12px;overflow:hidden;flex:none">${logoSVG()}</div><div><b>Entremarés</b><br><small>Registro diário de sintomas pré-menstruais (DRSP)</small></div></div>
+    <p>${S.settings.name ? `<b>${esc(S.settings.name)}</b> · ` : ''}Gerado em ${fmtDate(today)}${dates.length ? ` · Período: ${fmtFull(dates[0])} a ${fmtFull(dates[dates.length - 1])}` : ''}</p>
+    <p style="margin:0"><small>${Object.values(S.entries).filter((x) => answered(x) > 0).length} dias com registro · ${res.onsets.length} início(s) de menstruação${lens.length ? ` · ciclo médio ${Math.round(mean(lens))} dias (${Math.min(...lens)}–${Math.max(...lens)})` : ''}</small></p></div>
+  <div class="status-hero ${TONE[st.tone] || 'info'}"><span class="tag">Resultado C-PASS</span><h2>${esc(st.title)}</h2><p>${esc(st.body)}</p>
+    <p style="margin-top:8px"><small>Ciclos analisáveis: ${res.analyzable} · compatíveis com TDPM: ${res.nPMDD} · sintoma emocional central cíclico: ${res.nMRMD} · piora sem remissão (PME): ${res.nPME}</small></p></div>`;
+  const tr = S.settings.treatments || [];
+  if (tr.length) h += `<div class="card"><h2>Tratamentos registrados</h2><table class="data"><tbody>${tr.map((t) => `<tr><td>${esc(t.name)}${t.dose ? ` (${esc(t.dose)})` : ''}</td><td>${t.start ? fmtFull(t.start) : ''} – ${t.end ? fmtFull(t.end) : 'em uso'}</td></tr>`).join('')}</tbody></table></div>`;
+  if (res.onsets.length) h += `<div class="card"><h2>Perfil médio — sintomas emocionais centrais</h2>${profileChart(averageProfile(res.onsets, signalFn(S.entries, 'core')))}<p class="ref" style="margin:6px 0 0">Média dos itens 1–8 por dia do ciclo (dia 1 = início do fluxo), ${plural(res.onsets.length, 'ciclo', 'ciclos')}.</p></div>`;
   if (analyzable.length) {
-    // tabela domínio × ciclo
     h += '<div class="card"><h2>Domínios do DSM-5 por ciclo (C-PASS)</h2><table class="data"><thead><tr><th>Domínio</th>';
     for (const c of analyzable) h += `<th class="num">${fmtShort(c.onset)}</th>`;
     h += '</tr></thead><tbody>';
@@ -458,73 +741,64 @@ function viewReport() {
     }
     h += '<tr><td><b>Classificação do ciclo</b></td>';
     for (const c of analyzable) h += `<td class="num"><small>${c.diagnosis === 'PMDD' ? 'TDPM' : c.diagnosis === 'MRMD' ? 'MRMD' : c.diagnosis === 'physical' ? 'não central' : '—'}</small></td>`;
-    h += '</tr></tbody></table><p style="margin-top:8px"><small>✓ cumpre critérios C-PASS · ~ piora pré-menstrual sem remissão pós-menstrual · ★ sintoma afetivo central</small></p></div>';
-
-    // médias pré × pós por item (média entre ciclos analisáveis)
-    h += '<div class="card"><h2>Médias por item (ciclos analisáveis)</h2><table class="data"><thead><tr><th>Item</th><th class="num">Pré (−7 a −1)</th><th class="num">Pós (4 a 10)</th><th class="num">Δ% escala</th><th class="num">Ciclos ✓</th></tr></thead><tbody>';
+    h += '</tr></tbody></table><p class="ref" style="margin:8px 0 0">✓ cumpre critérios C-PASS · ~ piora pré-menstrual sem remissão pós-menstrual · ★ sintoma afetivo central</p></div>';
+    h += `<div class="card"><h2>Pré × pós por domínio</h2>${domainBars(domainRowsFor(analyzable))}<div class="legend"><span><i class="lg-line" style="--c:var(--tide)"></i>pré (−7 a −1)</span><span><i class="lg-line" style="--c:var(--foam)"></i>pós (4 a 10)</span></div></div>`;
+    h += '<div class="card"><h2>Médias por item (ciclos analisáveis)</h2><table class="data"><thead><tr><th>Item</th><th class="num">Pré</th><th class="num">Pós</th><th class="num">Δ%</th><th class="num">Ciclos ✓</th></tr></thead><tbody>';
     for (const it of ITEMS) {
       const xs = analyzable.map((c) => c.items[it.id]);
-      const avg = (k) => { const v = xs.map((x) => x[k]).filter((v) => v != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+      const avg = (k) => mean(xs.map((x) => x[k]).filter((v) => v != null));
       const pct = avg('pct');
       h += `<tr><td>${esc(it.code)} ${esc(it.short)}</td><td class="num">${fmtNum(avg('preMean'))}</td><td class="num">${fmtNum(avg('postMean'))}</td><td class="num">${pct == null ? '—' : Math.round(pct) + '%'}</td><td class="num">${it.domain && it.domain !== 'impair' ? xs.filter((x) => x.meets).length + '/' + xs.length : 'n/a'}</td></tr>`;
     }
     h += '</tbody></table></div>';
-
-    // gráficos dos domínios centrais (último ciclo analisável)
     const last = analyzable[analyzable.length - 1];
     h += `<div class="card"><h2>Sintomas centrais — ciclo de ${fmtShort(last.onset)}</h2><div class="chart-grid">`;
-    for (const d of DOMAINS.filter((x) => x.core)) {
-      h += cpassPanel(S.entries, last.onset, signalFn(S.entries, 'd:' + d.key), { title: d.name, met: last.domains[d.key].meets });
-    }
+    for (const d of DOMAINS.filter((x) => x.core)) h += cpassPanel(S.entries, last.onset, signalFn(S.entries, 'd:' + d.key), { title: d.name, met: last.domains[d.key].meets });
     h += `</div>${CHART_LEGEND}</div>`;
   }
   const from = dates.length ? [dates[0], addDays(today, -89)].sort()[1] : today;
-  if (dates.length) h += `<div class="card"><h2>Mapa diário (últimos 90 dias)</h2>${heatmap(S.entries, from, today, res.onsets)}</div>`;
-
+  if (dates.length) h += `<div class="card"><h2>Mapa diário (últimos 90 dias)</h2>${heatmap(S.entries, from, today, res.onsets)}${HEAT_LEGEND}</div>`;
   const notes = dates.filter((d) => S.entries[d].note).slice(-20);
-  if (notes.length) {
-    h += '<div class="card"><h2>Anotações</h2><table class="data"><tbody>';
-    for (const d of notes) h += `<tr><td style="white-space:nowrap">${fmtShort(d)}</td><td>${esc(S.entries[d].note)}</td></tr>`;
-    h += '</tbody></table></div>';
-  }
-  h += `<div class="card"><p style="margin:0"><small>Instrumento: Daily Record of Severity of Problems (Endicott J, Nee J, Harrison W. Arch Womens Ment Health 2006;9:41–49), versão em português (Henz A et al. RBGO 2018;40:20–25). Pontuação: C-PASS (Eisenlohr-Moul TA et al. Am J Psychiatry 2017;174:51–59). Semana pré-menstrual = dias −7 a −1; pós-menstrual = dias 4 a 10. Ciclo analisável: ≥ 4 dias registrados em cada janela. Este relatório organiza o autorregistro e não substitui a avaliação clínica.</small></p></div></div>`;
+  if (notes.length) h += `<div class="card"><h2>Anotações</h2><table class="data"><tbody>${notes.map((d) => `<tr><td style="white-space:nowrap">${fmtShort(d)}</td><td>${esc(S.entries[d].note)}</td></tr>`).join('')}</tbody></table></div>`;
+  h += `<div class="card"><p class="ref" style="margin:0">Instrumento: Daily Record of Severity of Problems (Endicott J, Nee J, Harrison W. Arch Womens Ment Health 2006;9:41–49), versão em português (Henz A et al. RBGO 2018;40:20–25). Pontuação: C-PASS (Eisenlohr-Moul TA et al. Am J Psychiatry 2017;174:51–59). Semana pré-menstrual = dias −7 a −1; pós-menstrual = dias 4 a 10. Ciclo analisável: ≥ 4 dias registrados em cada janela. Este relatório organiza o autorregistro e não substitui a avaliação clínica.</p></div></div></div>`;
   return h;
-}
+};
 
 // ------------------------------------------------------------------ ONBOARDING
-function viewOnboarding() {
+VIEWS.onboarding = function viewOnboarding() {
   const step = ui.ob;
   const dots = `<div class="dots">${[0, 1, 2, 3].map((i) => `<i class="${i === step ? 'on' : ''}"></i>`).join('')}</div>`;
-  const nav = (next = 'Continuar') => `<div class="row" style="margin-top:8px">${step > 0 ? '<button class="btn ghost" data-act="ob-back">Voltar</button>' : ''}<button class="btn primary grow" data-act="ob-next">${next}</button></div>`;
-  let body = '';
+  const back = step > 0 ? `<button class="btn ghost" data-act="ob-back" aria-label="Voltar">${I.left}</button>` : '';
+  let body = '', foot = '';
   if (step === 0) {
-    body = `${LOGO}<h1 class="center">Diário do Ciclo</h1>
-      <p class="center muted">Acompanhe seus sintomas emocionais e físicos ao longo do ciclo menstrual e descubra se eles seguem um padrão pré-menstrual.</p>${dots}${nav('Começar')}`;
+    body = `<div class="ob-logo">${logoSVG(true)}</div><h1>Entremarés</h1>
+      <p class="lead">Entenda como seu humor e seu corpo mudam ao longo do ciclo menstrual — e descubra se existe um padrão pré-menstrual.</p>`;
+    foot = '<button class="btn primary grow" data-act="ob-next">Começar</button>';
   } else if (step === 1) {
-    body = `<div class="card"><h2>Como funciona</h2>
-      <p>📝 <b>Uma vez por dia</b>, de preferência à noite, avalie 24 itens de 1 (nenhuma) a 6 (extrema). Leva cerca de 1 minuto.</p>
-      <p>🩸 <b>Marque os dias de menstruação.</b> O primeiro dia do fluxo define o início de cada ciclo.</p>
-      <p>📈 Depois de <b>2 ciclos</b>, o app compara a semana antes da menstruação com a semana depois dela, como pedem os critérios do DSM-5-TR.</p>
-      <p style="margin:0">📄 Gere um <b>relatório</b> para levar à consulta.</p></div>
-      <p class="muted" style="font-size:.9rem">Registre também nos dias em que estiver bem — eles são tão importantes quanto os dias difíceis.</p>${dots}${nav()}`;
+    body = `<h1 style="text-align:left;font-size:28px;margin-bottom:22px">Como funciona</h1>
+      <div class="feat"><i class="qi-tide">${I.smile}</i><div><b>Check-in de 1 minuto</b><span>Todo dia, inclusive nos dias bons, com as perguntas do DRSP — o diário usado em pesquisas.</span></div></div>
+      <div class="feat"><i class="qi-coral">${I.drop}</i><div><b>Marque a menstruação</b><span>O 1º dia do fluxo define cada ciclo e as previsões.</span></div></div>
+      <div class="feat"><i class="qi-foam">${I.chart}</i><div><b>Veja seus padrões</b><span>Gráficos comparam a semana antes e a semana depois da menstruação (método C-PASS).</span></div></div>
+      <div class="feat"><i class="qi-primary">${I.file}</i><div><b>Leve à consulta</b><span>Relatório pronto para mostrar ao seu médico.</span></div></div>`;
+    foot = `${back}<button class="btn primary grow" data-act="ob-next">Continuar</button>`;
   } else if (step === 2) {
-    body = `<div class="card"><h2>Antes de começar</h2>
-      <p>Este aplicativo <b>organiza seus registros</b> com base em instrumentos científicos (DRSP e C-PASS), mas <b>não faz diagnóstico</b> e não substitui a avaliação de um(a) profissional de saúde.</p>
-      <p>🔒 Seus dados ficam <b>somente neste aparelho</b>. Faça backups pelo menu “Mais”.</p></div>
-      <div class="card crisis"><p style="margin:0">Se você tiver pensamentos de se machucar, procure ajuda imediatamente: <b>CVV 188</b> (24 h, gratuito) ou <b>SAMU 192</b>.</p></div>${dots}${nav('Entendi')}`;
+    body = `<h1 style="text-align:left;font-size:28px;margin-bottom:22px">Antes de começar</h1>
+      <div class="feat"><i class="qi-foam">${I.shield}</i><div><b>Privado por padrão</b><span>Sem conta e sem nuvem: tudo fica salvo apenas neste aparelho. Faça backups em Mais.</span></div></div>
+      <div class="feat"><i class="qi-sun">${I.info}</i><div><b>Não é um diagnóstico</b><span>O app organiza seus registros. A avaliação é sempre de um profissional de saúde.</span></div></div>
+      <div class="feat"><i class="qi-coral">${I.phone}</i><div><b>Em crise, peça ajuda</b><span>CVV 188 (24 h, gratuito) · SAMU 192.</span></div></div>`;
+    foot = `${back}<button class="btn primary grow" data-act="ob-next">Entendi</button>`;
   } else {
-    body = `<div class="card"><h2>Seu ciclo</h2>
-      <label class="field"><span>Primeiro dia da última menstruação</span><input type="date" id="ob-last" max="${TODAY()}" value="${S.settings.lastPeriod || ''}"></label>
-      <label class="field"><span>Duração habitual do ciclo (dias)</span><input type="number" id="ob-len" min="18" max="60" value="${S.settings.cycleLen}"></label>
-      <label class="field" style="margin:0"><span>Horário do lembrete</span><input type="time" id="ob-rem" value="${S.settings.reminder}"></label></div>
-      ${dots}<div class="stack"><button class="btn primary block" data-act="ob-finish">Começar meu diário</button>
-      <button class="btn block" data-act="ob-demo">Explorar com dados de exemplo</button>
-      <button class="btn ghost block" data-act="ob-back">Voltar</button></div>`;
+    body = `<h1 style="text-align:left;font-size:28px;margin-bottom:6px">Seu ciclo</h1><p class="muted" style="margin-bottom:20px">Tudo pode ser ajustado depois.</p>
+      <label class="field"><span>Como quer ser chamada? (opcional)</span><input type="text" id="ob-name" maxlength="40" placeholder="Seu nome" value="${esc(S.settings.name)}"></label>
+      <label class="field"><span>Quando começou sua última menstruação?</span><input type="date" id="ob-last" max="${TODAY()}" value="${S.settings.lastPeriod || ''}"></label>
+      <label class="field"><span>Duração média do ciclo (dias)</span><input type="number" id="ob-cycle" min="18" max="60" value="${S.settings.cycleLen}"></label>`;
+    foot = `${back}<button class="btn primary grow" data-act="ob-finish">Começar a registrar</button>`;
   }
-  return `<div class="onboard">${body}</div>`;
-}
+  const extra = step === 3 ? '<button class="btn ghost block" data-act="ob-demo" style="margin-top:8px">Explorar com dados de exemplo</button>' : '';
+  return `<div class="ob"><div class="ob-body ${ui.obDir}">${body}</div>${dots}<div class="row">${foot}</div>${extra}</div>`;
+};
 
-// ------------------------------------------------------------------ ações
+// ------------------------------------------------------------------ ARQUIVOS E TEMA
 function downloadFile(name, content, type) {
   const blob = new Blob([content], { type });
   const a = document.createElement('a');
@@ -534,194 +808,219 @@ function downloadFile(name, content, type) {
   a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
-
 function exportCSV() {
-  const head = ['data', 'sangramento', ...ITEMS.map((i) => `${i.code} ${i.short}`), 'anotacao'];
-  const rows = [head];
+  const rows = [['data', 'sangramento', ...ITEMS.map((i) => `${i.code} ${i.short}`), 'anotacao']];
   for (const d of Object.keys(S.entries).sort()) {
     const e = S.entries[d];
     rows.push([d, e.flow === 'M' ? 'M' : e.flow === 'S' ? 'S' : '', ...ALL_IDS.map((id) => e.r?.[id] ?? ''), e.note || '']);
   }
   const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\r\n');
-  downloadFile(`diario-ciclo-${TODAY()}.csv`, '﻿' + csv, 'text/csv;charset=utf-8');
+  downloadFile(`entremares-${TODAY()}.csv`, '﻿' + csv, 'text/csv;charset=utf-8');
+}
+function applyTheme() {
+  const t = S.settings.theme;
+  if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+  else delete document.documentElement.dataset.theme;
+  const dark = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0e1420' : '#f6f3ee');
+}
+function finishOnboarding() {
+  S.settings.onboarded = true;
+  save();
+  ui.route = 'onboarding';
+  if (parseHash().name === 'hoje' && location.hash) onRoute(); else location.hash = '#/hoje';
 }
 
-function updateTodayDom(date) {
-  const e = S.entries[date] || { r: {} };
-  const n = answered(e);
-  const c = document.getElementById('count');
-  if (c) c.textContent = `${n}/${ALL_IDS.length}`;
-  const b = document.getElementById('bar');
-  if (b) b.style.width = `${(n / ALL_IDS.length) * 100}%`;
-  const cr = document.getElementById('crisis');
-  if (cr) cr.innerHTML = crisisCard(e);
-}
+// ------------------------------------------------------------------ AÇÕES
+const actions = {
+  day: (el) => openDay(el.dataset.d),
+  'ci-close': () => { const r = ui.ciReturn || 'hoje'; ui.ci = null; go(r); },
+  'ci-flow': (el) => {
+    const e = getEntry(ui.ci.d);
+    e.flow = el.dataset.v;
+    e.flowSet = true;
+    save();
+    haptic();
+    el.parentElement.querySelectorAll('.opt').forEach((o) => o.classList.toggle('sel', o === el));
+    setTimeout(() => ciGo(nextAfterFlow()), 220);
+  },
+  'ci-calm': () => {
+    const e = getEntry(ui.ci.d);
+    for (const id of ALL_IDS) if (typeof e.r[id] !== 'number') e.r[id] = 1;
+    save();
+    haptic(15);
+    ciGo('done');
+  },
+  'ci-sym': () => ciGo(0),
+  'ci-rate': (el) => {
+    const step = ui.ci.step;
+    const e = getEntry(ui.ci.d);
+    e.r[ALL_IDS[step]] = Number(el.dataset.v);
+    save();
+    haptic();
+    el.parentElement.querySelectorAll('.opt').forEach((o) => o.classList.toggle('sel', o === el));
+    setTimeout(() => {
+      if (!ui.ci || ui.ci.step !== step) return;
+      if (ui.ci.ret === 'done') { ui.ci.ret = null; ciGo('done'); return; }
+      ciGo(step < ALL_IDS.length - 1 ? step + 1 : 'done');
+    }, 230);
+  },
+  'ci-skip': () => { const s = ui.ci.step; ciGo(s < ALL_IDS.length - 1 ? s + 1 : 'done'); },
+  'ci-back': () => {
+    const s = ui.ci.step;
+    ui.ci.ret = null;
+    if (s === 'mode') ciGo('flow', 'back');
+    else if (s === 0) ciGo(answered(S.entries[ui.ci.d]) > 1 ? 'flow' : 'mode', 'back');
+    else if (typeof s === 'number') ciGo(s - 1, 'back');
+  },
+  'ci-jump': (el) => { ui.ci.ret = 'done'; ciGo(Number(el.dataset.i), 'back'); },
+  'ci-resume': () => ciGo(firstUnanswered(S.entries[ui.ci.d])),
+  'cal-prev': () => { const [y, m] = ui.calMonth.split('-').map(Number); ui.calMonth = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7); ui.calAnim = 'prev'; refresh(); },
+  'cal-next': () => { const [y, m] = ui.calMonth.split('-').map(Number); ui.calMonth = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7); ui.calAnim = 'next'; refresh(); },
+  'cal-today': () => { const t = TODAY().slice(0, 7); if (t !== ui.calMonth) { ui.calAnim = t > ui.calMonth ? 'next' : 'prev'; ui.calMonth = t; refresh(); } },
+  ptab: (el) => { ui.ptab = el.dataset.t; history.replaceState(null, '', `#/padroes?t=${ui.ptab}`); refresh(); },
+  signal: (el) => { ui.signal = el.dataset.s; refresh(); },
+  heat: (el) => { ui.heat = Number(el.dataset.v); refresh(); },
+  print: () => window.print(),
+  csv: () => { exportCSV(); toast('Planilha exportada'); },
+  backup: () => { downloadFile(`entremares-backup-${TODAY()}.json`, JSON.stringify({ app: 'entremares', version: 1, ...S }, null, 2), 'application/json'); toast('Backup salvo'); },
+  restore: () => document.getElementById('restore-file')?.click(),
+  demo: async () => {
+    if (Object.keys(S.entries).length && !S.settings.demo) {
+      const ok = await confirmSheet({ title: 'Carregar exemplo?', body: 'Seus registros atuais serão substituídos por dados fictícios.', ok: 'Carregar', danger: true });
+      if (!ok) return;
+    }
+    S.entries = makeDemo(TODAY());
+    S.settings.demo = true;
+    save();
+    toast('Dados de exemplo carregados');
+    if (parseHash().name === 'hoje') refresh(); else go('hoje');
+  },
+  wipe: async () => {
+    const n = Object.keys(S.entries).length;
+    const ok = await confirmSheet({ title: 'Apagar tudo?', body: `Isso apaga permanentemente ${plural(n, 'dia registrado', 'dias registrados')}, tratamentos e ajustes deste aparelho. Não pode ser desfeito — faça um backup antes, se quiser.`, ok: 'Apagar tudo', danger: true });
+    if (!ok) return;
+    localStorage.removeItem(KEY);
+    S = structuredClone(DEFAULTS);
+    ui.ob = 0;
+    applyTheme();
+    toast('Dados apagados');
+    location.hash = '#/hoje';
+    draw();
+  },
+  install: async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; refresh(); },
+  'install-help': () => openSheet(`<h2>Instalar o Entremarés</h2><div class="sub">Funciona offline, direto da tela inicial.</div>
+    <div class="feat"><i class="qi-primary">${I.mobile}</i><div><b>iPhone (Safari)</b><span>Toque em Compartilhar e depois em “Adicionar à Tela de Início”.</span></div></div>
+    <div class="feat"><i class="qi-foam">${I.mobile}</i><div><b>Android (Chrome)</b><span>Toque no menu ⋮ e em “Instalar app” ou “Adicionar à tela inicial”.</span></div></div>`),
+  'save-settings': () => {
+    const s = S.settings;
+    s.name = document.getElementById('set-name').value.trim();
+    s.cycleLen = Math.min(60, Math.max(18, Number(document.getElementById('set-cycle').value) || 28));
+    s.periodLen = Math.min(12, Math.max(1, Number(document.getElementById('set-period').value) || 5));
+    s.lastPeriod = document.getElementById('set-last').value || null;
+    save();
+    toast('Ajustes salvos');
+    go('mais');
+  },
+  'tr-add': () => openTreatmentSheet(),
+  'tr-del': async (el) => {
+    const t = (S.settings.treatments || []).find((x) => x.id === el.dataset.id);
+    if (!t) return;
+    const ok = await confirmSheet({ title: 'Remover tratamento?', body: `“${esc(t.name)}” será removido da lista.`, ok: 'Remover', danger: true });
+    if (!ok) return;
+    S.settings.treatments = S.settings.treatments.filter((x) => x.id !== t.id);
+    save();
+    refresh();
+  },
+  'ob-next': () => { ui.ob = Math.min(3, ui.ob + 1); ui.obDir = ''; draw(); },
+  'ob-back': () => { ui.ob = Math.max(0, ui.ob - 1); ui.obDir = 'back'; draw(); },
+  'ob-finish': () => {
+    const s = S.settings;
+    s.name = document.getElementById('ob-name').value.trim();
+    s.cycleLen = Math.min(60, Math.max(18, Number(document.getElementById('ob-cycle').value) || 28));
+    const last = document.getElementById('ob-last').value;
+    if (last && last <= TODAY()) {
+      s.lastPeriod = last;
+      for (let i = 0; i < s.periodLen; i++) {
+        const d = addDays(last, i);
+        if (d > TODAY()) break;
+        const e = getEntry(d);
+        e.flow = 'M';
+        e.flowSet = true;
+      }
+    }
+    finishOnboarding();
+  },
+  'ob-demo': () => {
+    S.entries = makeDemo(TODAY());
+    S.settings.demo = true;
+    S.settings.name = document.getElementById('ob-name').value.trim();
+    finishOnboarding();
+  },
+};
 
 document.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-act]');
   if (!el) return;
-  const act = el.dataset.act;
-  const date = $app.dataset.date;
-  switch (act) {
-    case 'rate': {
-      const id = Number(el.dataset.id), v = Number(el.dataset.v);
-      const e = getEntry(date);
-      if (e.r[id] === v) delete e.r[id]; else e.r[id] = v;
-      cleanupEntry(date);
-      save();
-      el.parentElement.querySelectorAll('button').forEach((b) => {
-        const on = S.entries[date]?.r?.[id] === Number(b.dataset.v);
-        b.className = on ? 'on v' + b.dataset.v : '';
-        b.setAttribute('aria-pressed', on);
-      });
-      updateTodayDom(date);
-      break;
-    }
-    case 'flow': {
-      const e = getEntry(date);
-      e.flow = el.dataset.v;
-      cleanupEntry(date);
-      save();
-      render();
-      break;
-    }
-    case 'fill-none': {
-      const e = getEntry(date);
-      let k = 0;
-      for (const id of ALL_IDS) if (typeof e.r[id] !== 'number') { e.r[id] = 1; k++; }
-      save();
-      render();
-      toast(k ? `${k} item(ns) marcados como “Nenhuma”` : 'Todos os itens já estavam respondidos');
-      break;
-    }
-    case 'cal-prev': case 'cal-next': {
-      const [y, m] = ui.calMonth.split('-').map(Number);
-      const d = new Date(Date.UTC(y, m - 1 + (act === 'cal-next' ? 1 : -1), 1));
-      ui.calMonth = d.toISOString().slice(0, 7);
-      render();
-      break;
-    }
-    case 'open-day':
-      location.hash = `#/hoje?d=${el.dataset.d}`;
-      break;
-    case 'heat':
-      ui.heatRange = Number(el.dataset.v);
-      render();
-      break;
-    case 'print':
-      window.print();
-      break;
-    case 'install':
-      installEvt?.prompt();
-      installEvt = null;
-      break;
-    case 'export-csv':
-      exportCSV();
-      break;
-    case 'export-json':
-      downloadFile(`diario-ciclo-backup-${TODAY()}.json`, JSON.stringify({ app: 'diario-ciclo-tdpm', version: 1, ...S }, null, 1), 'application/json');
-      break;
-    case 'import-json':
-      document.getElementById('import-file').click();
-      break;
-    case 'load-demo':
-      if (Object.keys(S.entries).length && !S.settings.demo && !confirm('Isso vai substituir seus registros atuais por dados de exemplo. Continuar? (Faça um backup antes, se quiser.)')) return;
-      S.entries = makeDemo(TODAY(), 'pmdd');
-      S.settings.demo = true;
-      save();
-      location.hash = '#/resultado';
-      render();
-      break;
-    case 'wipe':
-      if (!confirm('Apagar todos os registros deste aparelho? Esta ação não pode ser desfeita.')) return;
-      S = structuredClone(DEFAULTS);
-      S.settings.onboarded = true;
-      save();
-      location.hash = '#/hoje';
-      render();
-      toast('Dados apagados');
-      break;
-    case 'ob-next':
-      ui.ob = Math.min(3, ui.ob + 1);
-      render();
-      break;
-    case 'ob-back':
-      ui.ob = Math.max(0, ui.ob - 1);
-      render();
-      break;
-    case 'ob-finish': case 'ob-demo': {
-      const last = document.getElementById('ob-last')?.value;
-      const len = Number(document.getElementById('ob-len')?.value) || 28;
-      S.settings.cycleLen = Math.min(60, Math.max(18, len));
-      S.settings.reminder = document.getElementById('ob-rem')?.value || '21:00';
-      S.settings.onboarded = true;
-      if (act === 'ob-demo') {
-        S.entries = makeDemo(TODAY(), 'pmdd');
-        S.settings.demo = true;
-      } else if (last) {
-        S.settings.lastPeriod = last;
-        const e = getEntry(last);
-        e.flow = 'M';
-      }
-      save();
-      location.hash = act === 'ob-demo' ? '#/resultado' : '#/hoje';
-      render();
-      break;
-    }
-  }
+  const fn = actions[el.dataset.act];
+  if (fn) { ev.preventDefault(); fn(el); }
 });
-
-document.addEventListener('change', (ev) => {
-  const el = ev.target;
-  if (el.dataset.act === 'signal') { ui.signal = el.value; render(); }
-  if (el.id === 'import-file' && el.files[0]) {
-    const r = new FileReader();
-    r.onload = () => {
-      try {
-        const data = JSON.parse(r.result);
-        if (!data.entries || typeof data.entries !== 'object') throw new Error('formato');
-        if (!confirm('Restaurar este backup? Os registros atuais serão substituídos.')) return;
-        S = { settings: { ...DEFAULTS.settings, ...data.settings, onboarded: true }, entries: data.entries };
-        save();
-        toast('Backup restaurado');
-        location.hash = '#/hoje';
-        render();
-      } catch (e) {
-        alert('Arquivo de backup inválido.');
-      }
-    };
-    r.readAsText(el.files[0]);
-  }
-  if (el.dataset.set) {
-    const k = el.dataset.set;
-    let v = el.value;
-    if (k === 'cycleLen') v = Math.min(60, Math.max(18, Number(v) || 28));
-    if (k === 'periodLen') v = Math.min(10, Math.max(1, Number(v) || 5));
-    S.settings[k] = v;
-    save();
-    toast('Ajuste salvo');
-  }
-});
-
 let noteTimer;
 document.addEventListener('input', (ev) => {
-  if (ev.target.id !== 'note') return;
-  const date = $app.dataset.date;
-  clearTimeout(noteTimer);
-  const val = ev.target.value;
-  noteTimer = setTimeout(() => {
-    getEntry(date).note = val.slice(0, 1000);
-    cleanupEntry(date);
-    save();
-  }, 400);
+  const t = ev.target;
+  if (t.dataset.note) {
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => { const e = getEntry(t.dataset.note); e.note = t.value; cleanupEntry(t.dataset.note); save(); }, 300);
+  }
 });
-
-window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
+document.addEventListener('change', (ev) => {
+  const t = ev.target;
+  if (t.dataset.set) {
+    S.settings[t.dataset.set] = t.value;
+    save();
+    if (t.dataset.set === 'theme') applyTheme();
+    toast('Preferência salva');
+  }
+  if (t.id === 'restore-file' && t.files?.[0]) {
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const data = JSON.parse(reader.result);
+        if (!data.entries) throw new Error('formato');
+        const ok = await confirmSheet({ title: 'Restaurar backup?', body: `O arquivo tem ${plural(Object.keys(data.entries).length, 'dia', 'dias')}. Os dados atuais serão substituídos.`, ok: 'Restaurar' });
+        if (!ok) return;
+        S = { settings: { ...DEFAULTS.settings, ...data.settings, onboarded: true }, entries: data.entries };
+        save();
+        applyTheme();
+        toast('Backup restaurado');
+        refresh();
+      } catch (e) { toast('Arquivo inválido'); }
+    };
+    reader.readAsText(t.files[0]);
+    t.value = '';
+  }
+});
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape') closeSheet();
+  if (ui.route === 'checkin' && ui.ci && typeof ui.ci.step === 'number' && /^[1-6]$/.test(ev.key) && !/textarea|input/i.test(ev.target.tagName)) {
+    document.querySelector(`[data-act="ci-rate"][data-v="${ev.key}"]`)?.click();
+  }
+});
+window.addEventListener('hashchange', onRoute);
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; });
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyTheme);
 
-if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+// ------------------------------------------------------------------ INÍCIO
+applyTheme();
+{
+  const r = parseHash();
+  ui.route = S.settings.onboarded ? r.name : 'onboarding';
+  if (S.settings.onboarded && r.name === 'checkin') startCheckin(r.params.d || TODAY());
+  draw();
 }
-if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
-
-render();
+if (S.settings.onboarded && S.settings.reminder) {
+  const [hh, mm] = S.settings.reminder.split(':').map(Number);
+  const now = new Date();
+  if (now.getHours() * 60 + now.getMinutes() >= hh * 60 + mm && !answered(S.entries[TODAY()])) setTimeout(() => toast('Ainda dá tempo do check-in de hoje'), 1200);
+}
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});

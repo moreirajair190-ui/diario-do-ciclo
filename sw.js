@@ -1,9 +1,9 @@
 // Service worker: rede primeiro (recebe atualizações) com cópia em cache para funcionar offline.
-const CACHE = 'diario-ciclo-v2';
+const CACHE = 'entremares-v3';
 const ASSETS = [
   './', 'index.html', 'manifest.webmanifest', 'styles.css',
   'app.js', 'data.js', 'cpass.js', 'charts.js', 'learn.js', 'demo.js',
-  'icon.svg', 'icon-192.png', 'icon-512.png',
+  'icon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png',
 ];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
