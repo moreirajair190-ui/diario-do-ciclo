@@ -1,0 +1,22 @@
+# Cloudflare Pages: site estático (pasta site/) + API em functions/ + banco D1.
+name = "lunea"
+pages_build_output_dir = "site"
+compatibility_date = "2025-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "lunea-db"
+database_id = "757d34e5-6b5d-48fe-881a-846cc564501d"
+
+[vars]
+# Login Google no site e no Android (cliente "Lunea Web").
+GOOGLE_CLIENT_ID = "653303212738-h2nfs9tmantrft73ev866s3i23ain41q.apps.googleusercontent.com"
+# Login Google no app iPhone (cliente OAuth do tipo iOS, criado no mesmo projeto do Google Cloud).
+# GOOGLE_IOS_CLIENT_ID = "XXXX.apps.googleusercontent.com"
+# "Entrar com a Apple" — descomente depois de criar os identificadores na conta Apple Developer (veja LOJAS.md):
+# APPLE_CLIENT_ID = "app.lunea.tdpm.web"   # Services ID (site e Android)
+# APPLE_BUNDLE_ID = "app.lunea.tdpm"       # App ID (app iPhone)
+# APPLE_TEAM_ID = "XXXXXXXXXX"
+# APPLE_KEY_ID = "XXXXXXXXXX"
+# A chave privada (.p8) é segredo: NÃO coloque aqui. Use:
+#   npx wrangler pages secret put APPLE_PRIVATE_KEY --project-name lunea

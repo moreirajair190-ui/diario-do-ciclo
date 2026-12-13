@@ -1,0 +1,35 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "diario-ciclo",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8080",
+        "--directory",
+        "app"
+      ],
+      "port": 8080
+    },
+    {
+      "name": "lunea-api",
+      "runtimeExecutable": "npx.cmd",
+      "runtimeArgs": [
+        "-y",
+        "wrangler@latest",
+        "pages",
+        "dev",
+        "site",
+        "--port",
+        "8788",
+        "--binding",
+        "APPLE_CLIENT_ID=app.lunea.tdpm.web",
+        "--binding",
+        "APPLE_BUNDLE_ID=app.lunea.tdpm"
+      ],
+      "port": 8788
+    }
+  ]
+}

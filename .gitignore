@@ -1,0 +1,12 @@
+# gerados
+site/
+.wrangler/
+node_modules/
+*.zip
+# material de referência e documentos (não fazem parte do código)
+*.pdf
+*.pptx
+# local
+.claude/settings.local.json
+.DS_Store
+Thumbs.db

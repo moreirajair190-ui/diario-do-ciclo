@@ -1,0 +1,18 @@
+{
+  "name": "lunea-mobile",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Casca nativa do Lúnea para iPhone (Capacitor). O app carrega o site https://lunea-7uk.pages.dev e usa login nativo com Google e Apple.",
+  "scripts": {
+    "sync": "cap sync ios",
+    "open": "cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/core": "^9.1.1",
+    "@capacitor/ios": "^9.1.1",
+    "@capgo/capacitor-social-login": "^9.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.1.1"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "appId": "app.lunea.tdpm",
+  "appName": "Lúnea",
+  "webDir": "www",
+  "server": {
+    "url": "https://lunea-7uk.pages.dev",
+    "cleartext": false,
+    "errorPath": "offline.html"
+  },
+  "ios": {
+    "contentInset": "never",
+    "limitsNavigationsToAppBoundDomains": true,
+    "backgroundColor": "#f7f5fb"
+  },
+  "plugins": {
+    "SocialLogin": {
+      "providers": { "google": true, "apple": true, "facebook": false, "twitter": false }
+    }
+  }
+}
