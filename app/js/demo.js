@@ -1,4 +1,4 @@
-// Gera dados fictícios para demonstração (3 ciclos com padrão compatível com TDPM).
+// Gera dados fictícios para demonstração (4 ciclos; o perfil padrão é compatível com TDPM, com prejuízo funcional).
 import { addDays, diffDays } from './cpass.js';
 import { ALL_IDS } from './data.js';
 
@@ -45,7 +45,8 @@ export function makeDemo(today, profile = 'pmdd', seed = 7) {
     const r = {};
     for (const id of ALL_IDS) {
       const weight = strong.includes(id) ? 1 : 0.45;
-      let base = profile === 'pme' && [1, 2, 4].includes(id) ? 0.45 : 0;
+      // 'pme': todos os sintomas emocionais centrais (itens 1–8) persistem depois da menstruação (sem remissão)
+      let base = profile === 'pme' && id <= 8 ? 0.5 : 0;
       let v = 1 + Math.round(5 * Math.min(1, base + lvl * weight) + (rand() - 0.5) * 1.2);
       if (id >= 22) v = 1 + Math.round(5 * Math.min(1, base + lvl * 0.9) + (rand() - 0.5));
       r[id] = Math.max(1, Math.min(6, v));

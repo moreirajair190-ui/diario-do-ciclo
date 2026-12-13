@@ -4,28 +4,60 @@
 <style>body{font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#1d1b33;background:#f7f5fb;margin:0}main{max-width:760px;margin:0 auto;padding:32px 22px 60px}
 h1{font-size:28px;margin:8px 0 4px}h2{font-size:19px;margin:28px 0 6px}a{color:#4b3fb5}.muted{color:#6e6b85;font-size:14px}.top{display:flex;align-items:center;gap:10px;text-decoration:none;color:#4b3fb5;font-weight:800}.top img{width:36px;height:36px;border-radius:10px}li{margin:4px 0}</style></head>
 <body><main><a class="top" href="./"><img src="icons/icon.svg" alt="">Lúnea</a>
-<h1>Política de privacidade</h1><p class="muted">Última atualização: 9 de dezembro de 2026</p>
+<h1>Política de privacidade</h1><p class="muted">Última atualização: 13 de dezembro de 2026</p>
 <p>O Lúnea é um diário de sintomas do ciclo menstrual (DRSP) com análise pelo método C-PASS. Levamos a sério que você registra <b>dados de saúde</b>, que são dados pessoais sensíveis segundo a Lei Geral de Proteção de Dados (LGPD, Lei 13.709/2018). Esta política explica o que coletamos, por quê e como você controla seus dados.</p>
-<h2>1. Uso sem conta (padrão)</h2>
-<p>Sem login, todos os registros (sintomas, sangramento, anotações, tratamentos e ajustes) ficam <b>somente no seu aparelho</b>, no armazenamento local do navegador/app. Nada é enviado para nossos servidores.</p>
-<h2>2. Uso com conta Google ou Apple (opcional)</h2>
+<h2 id="controlador">1. Quem é responsável pelos seus dados</h2>
+<ul><li><b>Controlador:</b> [NOME_DO_CONTROLADOR].</li>
+<li><b>Encarregado pelo tratamento de dados pessoais (contato para qualquer assunto desta política):</b> [NOME_DO_CONTROLADOR], <a href="mailto:[EMAIL_DE_CONTATO]">[EMAIL_DE_CONTATO]</a>.</li></ul>
+<h2>2. Uso sem conta (padrão)</h2>
+<p>Sem login, todos os registros (sintomas, sangramento, anotações, tratamentos e ajustes) ficam <b>somente no seu aparelho</b>, no armazenamento local do navegador/app. Nenhum registro é enviado para nossos servidores.</p>
+<p>Mesmo sem conta, abrir o app faz algumas conexões técnicas, como em qualquer site. Elas <b>não levam seus registros</b>, mas quem recebe a conexão vê o endereço IP e dados técnicos do navegador:</p>
+<ul><li><b>Hospedagem (Cloudflare):</b> os arquivos do app são baixados dos servidores da Cloudflare, e o app pergunta ao nosso servidor quais opções de login estão disponíveis.</li>
+<li><b>Fonte tipográfica (Google Fonts):</b> a letra usada na tela (Manrope) é baixada dos servidores do Google (fonts.googleapis.com e fonts.gstatic.com).</li>
+<li><b>Botão “Continuar com o Google”:</b> nas telas que mostram esse botão (fim da apresentação inicial e Mais → Conta), o app carrega o programa de login do Google (accounts.google.com), mesmo que você não entre.</li></ul>
+<h2>3. Uso com conta Google ou Apple (opcional)</h2>
 <p>Se você escolher “Continuar com o Google”, recebemos do Google apenas seu <b>identificador de conta, nome, e-mail e foto de perfil</b>. Não temos acesso à sua senha, ao seu Gmail ou a outros dados da sua conta Google.</p>
-<p>Se você escolher “Continuar com a Apple”, recebemos da Apple apenas um <b>identificador de conta</b>, o <b>e-mail</b> (que pode ser um endereço privado de retransmissão, se você escolher “Ocultar meu e-mail”) e, só no primeiro acesso, o <b>nome</b> que você autorizar. Não temos acesso à sua senha nem a outros dados da sua conta Apple.</p>
-<p>Com a conta conectada, guardamos uma <b>cópia dos seus registros do app</b> para que você não os perca ao trocar de aparelho e possa usá-los em mais de um dispositivo. A base legal é o seu <b>consentimento</b> (art. 11, I, da LGPD), que você dá ao entrar e pode retirar a qualquer momento.</p>
-<h2>3. Onde e como os dados são armazenados</h2>
-<ul><li>Os dados da nuvem ficam na infraestrutura da Cloudflare (Cloudflare Pages e banco de dados D1), com tráfego sempre criptografado (HTTPS).</li>
+<p>Se você escolher “Continuar com a Apple”, recebemos da Apple apenas um <b>identificador de conta</b>, o <b>e-mail</b> (que pode ser um endereço privado de retransmissão, se você escolher “Ocultar meu e-mail”) e, só no primeiro acesso, o <b>nome</b> que você autorizar. Não temos acesso à sua senha nem a outros dados da sua conta Apple. Guardamos também um código de acesso fornecido pela Apple, usado somente para pedir à Apple a revogação do acesso quando você exclui a conta.</p>
+<p>Com a conta conectada, guardamos na nuvem uma <b>cópia dos seus registros do app</b> (sintomas, sangramento, anotações, tratamentos e ajustes), a data de criação da conta e a data do último acesso, para que você não perca os registros ao trocar de aparelho e possa usá-los em mais de um dispositivo.</p>
+<h2 id="consentimento">4. Consentimento para dados de saúde</h2>
+<p>A base legal para guardar seus registros na nuvem é o seu <b>consentimento específico e destacado</b> para o tratamento de dados de saúde (art. 11, I, da LGPD). Por isso, os botões de login só ficam disponíveis depois que você marca, no próprio app, a caixa que autoriza o Lúnea a guardar na nuvem uma cópia dos seus registros de saúde. A caixa vem desmarcada, e o app guarda a data e a versão do texto que você aceitou. Sem esse aceite nada é enviado.</p>
+<p>Você pode <b>retirar o consentimento a qualquer momento</b>, sem custo, excluindo a conta (seção 8). O app continua funcionando sem conta, com os dados só no aparelho.</p>
+<h2>5. Onde e como os dados são armazenados</h2>
+<ul><li>Os dados da nuvem ficam na infraestrutura da <b>Cloudflare, Inc.</b> (Cloudflare Pages e banco de dados D1), empresa com sede nos Estados Unidos que atua como operadora, isto é, guarda os dados em nosso nome e segundo as nossas instruções.</li>
+<li><b>Transferência internacional:</b> os servidores da Cloudflare podem ficar fora do Brasil. Ao ativar a cópia na nuvem, seus registros são transferidos para esses servidores, com base no seu consentimento (art. 33, VIII, da LGPD). Se você não quiser essa transferência, use o app sem conta.</li>
+<li>O tráfego é sempre criptografado (HTTPS).</li>
 <li>O acesso é feito por um cookie de sessão seguro (HttpOnly) válido por até 60 dias.</li>
 <li>O PIN de bloqueio fica apenas no seu aparelho e não é enviado à nuvem.</li></ul>
-<h2>4. O que não fazemos</h2>
-<ul><li>Não vendemos, alugamos nem compartilhamos seus dados com anunciantes ou terceiros.</li>
+<h2>6. Com quem os dados são compartilhados</h2>
+<ul><li><b>Cloudflare</b> (hospedagem e banco de dados), como operadora, conforme a seção 5.</li>
+<li><b>Google e Apple</b>, apenas para confirmar a sua identidade no login. Eles não recebem os seus registros de saúde.</li>
+<li>Não vendemos, alugamos nem compartilhamos seus dados com anunciantes.</li>
 <li>Não usamos seus dados para publicidade nem para treinar modelos de inteligência artificial.</li>
-<li>Não usamos ferramentas de rastreamento ou análise de terceiros.</li></ul>
-<h2 id="exclusao">5. Seus direitos e exclusão da conta</h2>
-<p>Você pode, a qualquer momento: exportar seus dados (Mais → Exportar planilha ou Fazer backup); sair da conta; e <b>excluir sua conta e todos os dados da nuvem</b> em Mais → Conta → “Excluir conta e dados da nuvem”. A exclusão é imediata e definitiva; se você entrou com a Apple, também revogamos o acesso do Lúnea à sua conta Apple. Você também pode apagar os dados do aparelho em Mais → Apagar todos os dados.</p>
-<h2>6. Crianças e adolescentes</h2>
-<p>O Lúnea é destinado a pessoas com 18 anos ou mais. Menores devem usar o app apenas com acompanhamento de responsável e profissional de saúde.</p>
-<h2>7. Não é um dispositivo médico</h2>
+<li>Não usamos ferramentas de publicidade, de rastreamento ou de análise de uso. Os únicos recursos de terceiros carregados pelo app são os descritos na seção 2.</li></ul>
+<h2>7. Por quanto tempo guardamos</h2>
+<ul><li><b>No aparelho:</b> até você apagar os dados (Mais → Apagar todos os dados), limpar os dados do navegador ou desinstalar o app.</li>
+<li><b>Na nuvem:</b> enquanto a sua conta existir. Não há exclusão automática por tempo sem uso. Ao excluir a conta, a cópia dos registros, os dados da conta e as sessões são apagados na hora, e não mantemos cópia.</li>
+<li><b>Sessões de login:</b> expiram em até 60 dias.</li></ul>
+<h2 id="direitos">8. Seus direitos</h2>
+<p>Pela LGPD (art. 18), você pode pedir a qualquer momento:</p>
+<ul><li>a confirmação de que tratamos dados seus e o <b>acesso</b> a eles;</li>
+<li>a <b>correção</b> de dados incompletos, inexatos ou desatualizados (os registros podem ser editados no próprio app);</li>
+<li>a anonimização, o bloqueio ou a <b>eliminação</b> de dados desnecessários ou tratados em desacordo com a lei;</li>
+<li>a <b>portabilidade</b> (Mais → Exportar planilha ou Fazer backup geram arquivos com todos os seus registros);</li>
+<li>informação sobre <b>com quem compartilhamos</b> os dados (seção 6);</li>
+<li>informação sobre a possibilidade de <b>não consentir</b> e o que acontece nesse caso (o app funciona sem conta, só no aparelho);</li>
+<li>a <b>revogação do consentimento</b> e a eliminação dos dados tratados com base nele (exclusão da conta, abaixo).</li></ul>
+<p>Para exercer esses direitos, use as opções do app ou escreva para <a href="mailto:[EMAIL_DE_CONTATO]">[EMAIL_DE_CONTATO]</a>. Respondemos em até 15 dias. Você também pode apresentar reclamação à Autoridade Nacional de Proteção de Dados (ANPD).</p>
+<h2 id="exclusao">9. Exclusão da conta e dos dados</h2>
+<p>Você pode excluir a sua conta e todos os dados da nuvem de três formas:</p>
+<ol><li><b>No app:</b> Mais → Conta → “Excluir conta e dados da nuvem”.</li>
+<li><b>Pela web, sem precisar instalar o app:</b> abra <a href="./">este site</a> em qualquer navegador, entre com a mesma conta (Google ou Apple) e use Mais → Conta → “Excluir conta e dados da nuvem”.</li>
+<li><b>Por e-mail:</b> escreva para <a href="mailto:[EMAIL_DE_CONTATO]?subject=Excluir%20minha%20conta%20do%20L%C3%BAnea">[EMAIL_DE_CONTATO]</a>, a partir do e-mail da conta, pedindo a exclusão. Atendemos em até 15 dias.</li></ol>
+<p>A exclusão pelo app ou pela web é imediata e definitiva. São apagados: a cópia dos seus registros, os dados da conta (identificador, nome, e-mail e foto) e as sessões de login; nada é retido. Se você entrou com a Apple, também solicitamos à Apple a revogação do acesso do Lúnea à sua conta Apple. Os dados guardados no aparelho não são apagados pela exclusão da conta: para isso use Mais → Apagar todos os dados.</p>
+<h2>10. Crianças e adolescentes</h2>
+<p>O Lúnea é destinado a pessoas com 18 anos ou mais. Menores devem usar o app apenas com acompanhamento de responsável e profissional de saúde, e não devem criar conta.</p>
+<h2>11. Não é um dispositivo médico</h2>
 <p>O app organiza o autorregistro e não fornece diagnóstico. Os resultados devem ser avaliados por um profissional de saúde. Em crise, ligue para o CVV (188) ou o SAMU (192).</p>
-<h2>8. Contato</h2>
-<p>Dúvidas ou pedidos sobre seus dados: <a href="mailto:[EMAIL_DE_CONTATO]">[EMAIL_DE_CONTATO]</a>. Mudanças relevantes nesta política serão avisadas no app.</p>
+<h2>12. Contato e mudanças nesta política</h2>
+<p>Dúvidas ou pedidos sobre seus dados: [NOME_DO_CONTROLADOR], <a href="mailto:[EMAIL_DE_CONTATO]">[EMAIL_DE_CONTATO]</a>. Mudanças relevantes nesta política serão avisadas no app; se elas alterarem o uso dos seus dados de saúde, pediremos um novo aceite.</p>
 </main></body></html>

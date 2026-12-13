@@ -1,5 +1,5 @@
 // Gráficos em SVG/HTML, sem dependências externas.
-import { PRE_DAYS, POST_DAYS, dateForCycleDay, addDays, cycleDayFrom, parseISO } from './cpass.js';
+import { PRE_DAYS, POST_DAYS, dateForCycleDay, addDays, cycleDayFrom, parseISO, findOnsets } from './cpass.js';
 import { ITEMS, ALL_IDS, itemById, DOMAINS } from './data.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -9,6 +9,25 @@ export function fmtShort(iso) {
 }
 let uid = 0;
 const nid = (p) => `${p}${++uid}`;
+const fmt1 = (v) => (v == null ? 'sem registro' : v.toFixed(1).replace('.', ','));
+const avgOf = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+const cdTxt = (cd) => String(cd).replace('-', '−');
+
+// Data do dia `cd` do ciclo iniciado em `o`, ou null se essa data pertencer ao ciclo vizinho.
+// Fronteira única, igual à do mapa diário: os 7 dias antes de um início são dele (dias −7..−1);
+// antes disso a data é do ciclo anterior enquanto estiver na faixa 1..12 dele.
+// `all` = todos os inícios conhecidos, em ordem crescente.
+export function ownDate(all, o, cd) {
+  const date = dateForCycleDay(o, cd);
+  if (cd > 0) {
+    const next = all.find((x) => x > o);
+    return next && date >= dateForCycleDay(next, -7) ? null : date;
+  }
+  if (cd >= -7) return date;
+  let prev = null;
+  for (const x of all) if (x < o) prev = x;
+  return prev && cycleDayFrom(prev, date) <= 12 ? null : date;
+}
 
 // ---------- sinais (o que plotar) ----------
 export function signalFn(entries, signal) {
@@ -64,7 +83,10 @@ export function cpassPanel(entries, onset, valueFn, { title = '', subtitle = '',
   const y = (v) => T + (H - T - B) * (1 - (v - 1) / 5);
   const x = (i) => L + cw * i + cw / 2;
   const g = nid('g');
-  let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(title)}">
+  // resumo numérico para leitores de tela
+  const mv = (days) => avgOf(days.map((cd) => valueFn(dateForCycleDay(onset, cd))).filter((v) => v != null));
+  const aria = `${title}${subtitle ? ` — ${subtitle}` : ''}. Média da semana pré-menstrual: ${fmt1(mv(PRE_DAYS))}; da semana pós-menstrual: ${fmt1(mv(POST_DAYS))} (escala de 1 a 6).${met == null ? '' : met ? ' Cumpre critérios.' : ' Não cumpre critérios.'}`;
+  let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(aria)}">
     <defs><linearGradient id="${g}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--tide)" stop-opacity=".35"/><stop offset="1" stop-color="var(--tide)" stop-opacity="0"/></linearGradient></defs>
     <rect x="${L}" y="${T}" width="${cw * 7}" height="${H - T - B}" rx="8" fill="var(--tide-soft)"/>
     <rect x="${L + cw * 8}" y="${T}" width="${cw * 7}" height="${H - T - B}" rx="8" fill="var(--foam-soft)"/>`;
@@ -103,11 +125,22 @@ export const CHART_LEGEND = `<div class="legend">
 const PROFILE_DAYS = [];
 for (let cd = -14; cd <= 12; cd++) if (cd !== 0) PROFILE_DAYS.push(cd);
 
-export function averageProfile(onsets, valueFn) {
+// `all` (opcional) = todos os inícios conhecidos, quando `onsets` for só um subconjunto:
+// serve para não contar a mesma data em dois ciclos vizinhos (ciclos curtos).
+export function averageProfile(onsets, valueFn, all = onsets) {
+  const sorted = [...all].sort();
   return PROFILE_DAYS.map((cd) => {
-    const vals = onsets.map((o) => valueFn(dateForCycleDay(o, cd))).filter((v) => v != null);
-    return { cd, mean: vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null, n: vals.length };
+    const vals = onsets.map((o) => ownDate(sorted, o, cd)).map((d) => (d ? valueFn(d) : null)).filter((v) => v != null);
+    return { cd, mean: avgOf(vals), n: vals.length };
   });
+}
+// Resumo textual de um perfil médio (aria-label dos gráficos)
+function profileSummary(profile) {
+  const ok = profile.filter((p) => p.mean != null);
+  if (!ok.length) return 'Sem registros.';
+  const m = (a, b) => avgOf(ok.filter((p) => p.cd >= a && p.cd <= b).map((p) => p.mean));
+  const peak = [...ok].sort((a, b) => b.mean - a.mean)[0];
+  return `Média da semana pré-menstrual (dias −7 a −1): ${fmt1(m(-7, -1))}; da semana pós-menstrual (dias 4 a 10): ${fmt1(m(4, 10))}; pico no dia ${cdTxt(peak.cd)} (${fmt1(peak.mean)}). Escala de 1 a 6.`;
 }
 
 function profileFrame(W, H, L, R, T, B, xOf, y) {
@@ -131,7 +164,7 @@ export function profileChart(profile) {
   const xOf = (cd) => L + ((W - L - R) * idx(cd)) / (PROFILE_DAYS.length - 1);
   const y = (v) => T + 18 + (H - T - B - 18) * (1 - (v - 1) / 5);
   const g = nid('pg');
-  let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Intensidade média por dia do ciclo">
+  let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc('Intensidade média por dia do ciclo. ' + profileSummary(profile))}">
     <defs><linearGradient id="${g}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--primary)" stop-opacity=".38"/><stop offset="1" stop-color="var(--primary)" stop-opacity="0"/></linearGradient></defs>`;
   s += profileFrame(W, H, L, R, T, B, xOf, y);
   const pts = profile.map((p) => ({ x: xOf(p.cd), y: p.mean == null ? null : y(p.mean) }));
@@ -146,20 +179,22 @@ export function profileChart(profile) {
 }
 
 // Sobreposição de ciclos (cada ciclo uma linha; média em destaque)
-export function overlayChart(onsets, valueFn) {
+export function overlayChart(onsets, valueFn, all = onsets) {
   const W = 340, H = 200, L = 24, R = 10, T = 8, B = 26;
   const idx = (cd) => PROFILE_DAYS.indexOf(cd);
   const xOf = (cd) => L + ((W - L - R) * idx(cd)) / (PROFILE_DAYS.length - 1);
   const y = (v) => T + 18 + (H - T - B - 18) * (1 - (v - 1) / 5);
-  let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Ciclos sobrepostos">` + profileFrame(W, H, L, R, T, B, xOf, y);
+  const sorted = [...all].sort();
+  const prof = averageProfile(onsets, valueFn, all);
+  let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(`Ciclos sobrepostos (${onsets.length}). ` + profileSummary(prof))}">` + profileFrame(W, H, L, R, T, B, xOf, y);
   onsets.forEach((o, k) => {
-    const pts = PROFILE_DAYS.map((cd) => { const v = valueFn(dateForCycleDay(o, cd)); return { x: xOf(cd), y: v == null ? null : y(v) }; });
+    const pts = PROFILE_DAYS.map((cd) => { const d = ownDate(sorted, o, cd); const v = d ? valueFn(d) : null; return { x: xOf(cd), y: v == null ? null : y(v) }; });
     const op = 0.25 + (0.45 * (k + 1)) / onsets.length;
     for (const seg of smoothSegments(pts)) s += `<path d="${seg.d}" fill="none" stroke="var(--muted)" stroke-opacity="${op.toFixed(2)}" stroke-width="1.6" class="draw" pathLength="1"/>`;
   });
-  const avg = averageProfile(onsets, valueFn).map((p) => ({ x: xOf(p.cd), y: p.mean == null ? null : y(p.mean) }));
+  const avg = prof.map((p) => ({ x: xOf(p.cd), y: p.mean == null ? null : y(p.mean) }));
   for (const seg of smoothSegments(avg)) s += `<path d="${seg.d}" fill="none" stroke="var(--tide)" stroke-width="3.2" stroke-linecap="round" class="draw slow" pathLength="1"/>`;
-  const am = averageProfile(onsets, valueFn).filter((p) => p.mean != null);
+  const am = prof.filter((p) => p.mean != null);
   s += scrubLayer(am.map((p) => [xOf(p.cd), y(p.mean), `Dia ${p.cd} · média`, p.mean]), T, H - B);
   return s.replace('<svg class="chart"', `<svg class="chart scrub"`) + '</svg>';
 }
@@ -180,8 +215,8 @@ export function domainBars(rows) {
 export function heatmap(entries, from, to, onsets = []) {
   const onsetSet = new Set(onsets);
   const sorted = [...onsets].sort();
-  let h = '<div class="heat-wrap"><table class="heat"><thead><tr><th></th><th class="vert">Fluxo</th>';
-  for (const id of ALL_IDS) h += `<th class="vert" title="${esc(itemById[id].text)}">${esc(itemById[id].short)}</th>`;
+  let h = '<div class="heat-wrap"><table class="heat"><thead><tr><th scope="col"><span class="sr-only">Data</span></th><th class="vert" scope="col">Fluxo</th>';
+  for (const id of ALL_IDS) h += `<th class="vert" scope="col" title="${esc(itemById[id].text)}">${esc(itemById[id].short)}</th>`;
   h += '</tr></thead><tbody>';
   for (let d = from; d <= to; d = addDays(d, 1)) {
     const e = entries[d];
@@ -192,10 +227,11 @@ export function heatmap(entries, from, to, onsets = []) {
     else if (prev) cd = cycleDayFrom(prev, d);
     h += `<tr class="${onsetSet.has(d) ? 'onset' : ''}"><td class="lbl">${fmtShort(d)}<span>${cd}</span></td>`;
     const f = e?.flow;
-    h += `<td class="${f === 'M' ? 'fM' : f === 'S' ? 'fS' : 'f0'}"></td>`;
+    h += `<td class="${f === 'M' ? 'fM' : f === 'S' ? 'fS' : 'f0'}"><span class="sr-only">${f === 'M' ? 'menstruação' : f === 'S' ? 'escape' : '–'}</span></td>`;
     for (const id of ALL_IDS) {
       const v = e?.r?.[id];
-      h += `<td class="h${typeof v === 'number' ? v : 0}" title="${fmtShort(d)} · ${esc(itemById[id].short)}: ${v ?? '—'}"></td>`;
+      const ok = typeof v === 'number' && v >= 1 && v <= 6;
+      h += `<td class="h${ok ? v : 0}" title="${fmtShort(d)} · ${esc(itemById[id].short)}: ${ok ? v : '—'}"><span class="sr-only">${ok ? v : '–'}</span></td>`;
     }
     h += '</tr>';
   }
@@ -245,18 +281,23 @@ function scrubLayer(pts, top, bottom) {
 const SHORT = { lab: 'Labilidade', irr: 'Irritação', dep: 'Tristeza', anx: 'Ansiedade', int: 'Interesse', conc: 'Concentração', leth: 'Energia', app: 'Apetite', sleep: 'Sono', over: 'Sobrecarga', phys: 'Físicos' };
 const MAP_DAYS = [];
 for (let cd = -10; cd <= 12; cd++) if (cd !== 0) MAP_DAYS.push(cd);
+// Acessibilidade: cada célula tem aria-label; foco itinerante (só a 1ª célula entra na ordem do Tab;
+// data-r/data-c dão linha e coluna para app.js mover o foco com as setas).
 export function cycleMap(entries, onsets) {
   const fmt = (v) => v.toFixed(1).replace('.', ',');
-  let h = `<div class="cmap" style="--cols:${MAP_DAYS.length}"><div class="cm-lbl"></div>`;
+  // todos os inícios (e não só os selecionados) delimitam cada ciclo: uma data não entra em dois ciclos
+  const all = [...new Set([...findOnsets(entries), ...onsets])].sort();
+  let h = `<div class="cmap" role="group" aria-label="Mapa do ciclo: grupos de sintomas por dia do ciclo" data-cols="${MAP_DAYS.length}" style="--cols:${MAP_DAYS.length}"><div class="cm-lbl"></div>`;
   h += MAP_DAYS.map((cd) => `<div class="cm-band ${cd < 0 ? 'pre' : cd <= 5 ? 'men' : cd <= 10 ? 'post' : ''}"></div>`).join('');
   DOMAINS.forEach((d, r) => {
     const fn = signalFn(entries, 'd:' + d.key);
     h += `<div class="cm-lbl">${SHORT[d.key]}${d.core ? '<i></i>' : ''}</div>`;
     MAP_DAYS.forEach((cd, c) => {
-      const vals = onsets.map((o) => fn(dateForCycleDay(o, cd))).filter((v) => v != null);
-      const m = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+      const vals = onsets.map((o) => ownDate(all, o, cd)).map((dt) => (dt ? fn(dt) : null)).filter((v) => v != null);
+      const m = avgOf(vals);
       const cls = m == null ? 'h0' : `h${Math.min(6, Math.max(1, Math.round(m)))}`;
-      h += `<button class="cm-c ${cls}" style="--r:${r};--c:${c}" data-tip="${esc(SHORT[d.key])} · dia ${cd}: ${m == null ? 'sem registro' : fmt(m)}"></button>`;
+      const val = m == null ? 'sem registro' : fmt(m);
+      h += `<button type="button" class="cm-c ${cls}" style="--r:${r};--c:${c}" data-r="${r}" data-c="${c}" tabindex="${r || c ? -1 : 0}" aria-label="${esc(d.name)}, dia ${cdTxt(cd)}: ${val}" data-tip="${esc(SHORT[d.key])} · dia ${cd}: ${val}"></button>`;
     });
   });
   h += '<div class="cm-lbl"></div>' + MAP_DAYS.map((cd) => `<div class="cm-x">${[-10, -7, -1, 1, 4, 10].includes(cd) ? cd : ''}</div>`).join('');

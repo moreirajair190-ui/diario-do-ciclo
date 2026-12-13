@@ -1,7 +1,7 @@
 // Relatório para consulta em PDF (A4, no máximo 4 páginas), desenhado com jsPDF.
-import { analyzeAll, STATUS_TEXT, cycleLengths, dateForCycleDay, parseISO } from './cpass.js';
+import { analyzeAll, STATUS_TEXT, cycleLengths, cycleDxLabel, diffDays, parseISO } from './cpass.js';
 import { DOMAINS, ITEMS } from './data.js';
-import { averageProfile, signalFn } from './charts.js';
+import { averageProfile, signalFn, ownDate } from './charts.js';
 
 const C = {
   ink: [29, 27, 51], muted: [110, 107, 133], line: [228, 224, 238], soft: [247, 245, 251],
@@ -29,8 +29,10 @@ function loadJsPDF() {
   return new Promise((resolve, reject) => {
     const s = document.createElement('script');
     s.src = new URL('./vendor/jspdf.umd.min.js', import.meta.url).href;
-    s.onload = () => resolve(window.jspdf.jsPDF);
-    s.onerror = () => reject(new Error('Não foi possível carregar o gerador de PDF'));
+    // se a carga falhar (offline, resposta que não é o script), tira a tag para a próxima tentativa começar limpa
+    const fail = () => { s.remove(); reject(new Error('Não foi possível carregar o gerador de PDF')); };
+    s.onload = () => (window.jspdf?.jsPDF ? resolve(window.jspdf.jsPDF) : fail());
+    s.onerror = fail;
     document.head.appendChild(s);
   });
 }
@@ -61,6 +63,8 @@ export async function makeReportPDF({ entries, settings, today }) {
     stroke(C.line); doc.setLineWidth(0.3); doc.line(M, y, W - M, y);
     y += 6;
   };
+  // primeira linha que cabe na largura w (com "..." se cortar); usa a fonte já definida
+  const fit = (s, w) => { const l = wrap(s, w); return l.length > 1 ? l[0].replace(/[\s.,;:]+$/, '') + '...' : (l[0] || ''); };
   const name = (settings.name || '').trim();
   const newPage = () => {
     doc.addPage();
@@ -148,7 +152,8 @@ export async function makeReportPDF({ entries, settings, today }) {
     for (const o of res.onsets.slice(-6)) {
       let prev = null;
       for (const cd of days) {
-        const v = core(dateForCycleDay(o, cd));
+        const od = ownDate(res.onsets, o, cd);
+        const v = od ? core(od) : null;
         const pt = v == null ? null : [xOf(cd), yOf(v)];
         if (pt && prev) doc.line(prev[0], prev[1], pt[0], pt[1]);
         prev = pt;
@@ -175,33 +180,23 @@ export async function makeReportPDF({ entries, settings, today }) {
     y = para('Ainda não há inícios de menstruação registrados para montar o perfil do ciclo.', M, y, CW, 9.5, 'normal', C.muted) + 6;
   }
 
-  const tr = settings.treatments || [];
-  if (tr.length && y < BOTTOM - 20) {
-    h2('Tratamentos registrados');
-    for (const t of tr.slice(0, 5)) {
-      if (y > BOTTOM - 4) break;
-      font(9.5, 'bold'); text(`${t.name}${t.dose ? ` (${t.dose})` : ''}`, M, y);
-      font(9.5, 'normal', C.muted); text(`${t.start ? fmtD(t.start) : '?'} a ${t.end ? fmtD(t.end) : 'em uso'}`, W - M, y, { align: 'right' });
-      y += 5.5;
-    }
-    y += 5;
-  }
-
   if (res.onsets.length && y < BOTTOM - 24) {
     h2('Ciclos registrados', 'mais recentes');
     const byOnset = Object.fromEntries(res.cycles.map((c) => [c.onset, c]));
     font(8, 'bold', C.muted);
-    text('Início', M + 2, y); text('Duração', M + 60, y); text('Análise C-PASS', M + 100, y);
+    text('Início', M + 2, y); text('Duração', M + 34, y); text('Análise C-PASS', M + 62, y);
     y += 2.5;
-    const list = res.onsets.map((o, i) => ({ o, len: i < res.onsets.length - 1 ? lens[i] : null })).slice(-6).reverse();
+    // duração direto dos inícios: cycleLengths() descarta intervalos fora de 18-60 dias e perderia o alinhamento
+    const list = res.onsets.map((o, i) => ({ o, len: i < res.onsets.length - 1 ? diffDays(o, res.onsets[i + 1]) : null })).slice(-6).reverse();
     list.forEach((r, i) => {
       if (y > BOTTOM - 6) return;
       if (i % 2 === 0) { fill(C.soft); doc.rect(M, y, CW, 6, 'F'); }
       const c = byOnset[r.o];
-      const dx = !c ? '-' : c.diagnosis === 'in_progress' ? 'em andamento' : !c.sufficient ? 'registros insuficientes' : c.diagnosis === 'PMDD' ? 'compatível com TDPM' : c.diagnosis === 'MRMD' ? 'sintoma emocional central (MRMD)' : c.diagnosis === 'physical' ? 'sintomas não centrais' : 'sem padrão pré-menstrual';
+      const pm = !!c && c.sufficient && c.diagnosis === 'PMDD';
       font(9); text(fmtD(r.o), M + 2, y + 4.2);
-      text(r.len ? `${r.len} dias` : 'em curso', M + 60, y + 4.2);
-      font(9, c?.diagnosis === 'PMDD' ? 'bold' : 'normal', c?.diagnosis === 'PMDD' ? C.coral : C.ink); text(dx, M + 100, y + 4.2);
+      text(r.len ? `${r.len} dias` : 'em curso', M + 34, y + 4.2);
+      // fonte menor na coluna da análise para caber o texto mais longo (>= 5 domínios sem prejuízo funcional)
+      font(8, pm ? 'bold' : 'normal', pm ? C.coral : C.ink); doc.text(fit(c ? cycleDxLabel(c) : '-', CW - 64), M + 62, y + 4.2);
       y += 6;
     });
   }
@@ -230,11 +225,12 @@ export async function makeReportPDF({ entries, settings, today }) {
     stroke(C.ink); doc.setLineWidth(0.3); doc.line(M, y, W - M, y);
     font(9, 'bold'); text('Classificação do ciclo', M + 2, y + 5);
     shown.forEach((c, i) => {
-      const lbl = c.diagnosis === 'PMDD' ? 'TDPM' : c.diagnosis === 'MRMD' ? 'MRMD' : c.diagnosis === 'physical' ? 'não central' : '-';
-      font(8.5, 'bold', c.diagnosis === 'PMDD' ? C.coral : C.ink); text(lbl, M + lw + cw * i + cw / 2, y + 5, { align: 'center' });
+      // rótulo curto (a coluna é estreita); o texto completo de cycleDxLabel(c) está na tabela da página 1
+      const lbl = c.noImpairment ? 's/ prejuízo' : c.diagnosis === 'PMDD' ? 'TDPM' : c.diagnosis === 'MRMD' ? 'MRMD' : c.diagnosis === 'physical' ? 'não central' : '-';
+      font(8.5, 'bold', c.diagnosis === 'PMDD' && !c.noImpairment ? C.coral : C.ink); text(lbl, M + lw + cw * i + cw / 2, y + 5, { align: 'center' });
     });
     y += 10;
-    y = para('cumpre = intensidade >= 4 em 2+ dias da semana pré, elevação >= 30% em relação à semana pós e notas <= 3 na semana pós. PME = piora pré-menstrual sem remissão. * sintoma afetivo central. Ciclo TDPM: 5+ domínios com pelo menos 1 central.', M, y, CW, 7.5, 'normal', C.muted) + 7;
+    y = para('cumpre = intensidade >= 4 em 2+ dias da semana pré, elevação >= 30% em relação à semana pós e notas <= 3 na semana pós. PME = piora pré-menstrual sem remissão. * sintoma afetivo central. Ciclo TDPM: 5+ domínios com pelo menos 1 central e prejuízo funcional registrado (itens 22 a 24). s/ prejuízo = 5+ domínios com 1 central, mas sem prejuízo funcional registrado. MRMD = sintoma emocional central cíclico em menos de 5 domínios.', M, y, CW, 7.5, 'normal', C.muted) + 7;
 
     // barras pré × pós
     h2('Semana pré × semana pós', 'maior média do domínio, média dos ciclos analisáveis');
@@ -309,7 +305,8 @@ export async function makeReportPDF({ entries, settings, today }) {
       mapDays.forEach((cd, i) => {
         const vals = [];
         for (const o of res.onsets) {
-          const r = entries[dateForCycleDay(o, cd)]?.r;
+          const od = ownDate(res.onsets, o, cd);
+          const r = od ? entries[od]?.r : null;
           if (!r) continue;
           const v = ids.map((id) => r[id]).filter((x) => typeof x === 'number');
           if (v.length) vals.push(Math.max(...v));
@@ -330,8 +327,20 @@ export async function makeReportPDF({ entries, settings, today }) {
     text('faixas: semana pré · fluxo · semana pós', W - M, y, { align: 'right' });
   }
 
-  // ---------- página 4: fatores, anotações e método
+  // ---------- página 4: tratamentos, fatores, anotações e método
   newPage();
+  const tr = Array.isArray(settings.treatments) ? settings.treatments : [];
+  if (tr.length) {
+    h2('Tratamentos registrados', 'mais recentes primeiro');
+    const trs = [...tr].sort((a, b) => String(b.start || '').localeCompare(String(a.start || ''))).slice(0, 4);
+    for (const t of trs) {
+      font(9.5, 'bold'); doc.text(fit(`${t.name || 'Tratamento'}${t.dose ? ` (${t.dose})` : ''}`, CW - 52), M, y);
+      font(9.5, 'normal', C.muted); text(`${t.start ? fmtD(t.start) : '?'} a ${t.end ? fmtD(t.end) : 'em uso'}`, W - M, y, { align: 'right' });
+      y += 5.5;
+    }
+    if (tr.length > trs.length) { font(7.5, 'normal', C.muted); text(`+ ${tr.length - trs.length} tratamento(s) anterior(es) não listado(s)`, M, y); y += 5; }
+    y += 5;
+  }
   const core = signalFn(entries, 'core');
   const fx = Object.keys(FACTOR_NAMES).map((k) => {
     const on = [], off = [];
@@ -355,20 +364,26 @@ export async function makeReportPDF({ entries, settings, today }) {
   const notes = dates.filter((d) => entries[d].note).slice(-14);
   if (notes.length) {
     h2('Anotações da paciente', 'mais recentes');
-    for (const d of notes) {
-      if (y > 200) break;
+    // da mais recente para a mais antiga; cada nota ocupa no máximo 6 linhas e nada passa de y = 200
+    for (const d of notes.reverse()) {
+      font(8.8);
+      let lines = wrap(entries[d].note, CW - 22);
+      if (lines.length > 6) { lines = lines.slice(0, 6); lines[5] += ' ...'; }
+      if (y + lines.length * lineH(8.8) > 200) break;
       font(8.5, 'bold', C.muted); text(fmtD(d), M, y);
-      y = para(entries[d].note, M + 22, y, CW - 22, 8.8) + 1.6;
+      font(8.8); doc.text(lines, M + 22, y, { lineHeightFactor: 1.35 });
+      y += lines.length * lineH(8.8) + 1.6;
     }
     y += 4;
   }
   if (y < 205) {
     h2('Observações do profissional');
     stroke(C.line); doc.setLineWidth(0.3);
-    const end = Math.min(BOTTOM - 46, y + 50);
+    const end = Math.min(BOTTOM - 48, y + 50);
     for (let ly = y + 4; ly < end; ly += 8) doc.line(M, ly, W - M, ly);
     y = end + 6;
   }
+  if (y > BOTTOM - 40) newPage(); // salvaguarda: o Método e o aviso final nunca ficam sobre o rodapé nem fora da folha
   h2('Método');
   y = para('Registro diário prospectivo com o Daily Record of Severity of Problems (DRSP; 24 itens, escala 1 a 6), versão em português. Análise pelo Carolina Premenstrual Assessment Scoring System (C-PASS): semana pré-menstrual = dias -7 a -1; pós-menstrual = dias 4 a 10 (dia 1 = início do fluxo). Ciclo analisável: 4 ou mais dias registrados em cada janela. O resultado final exige o padrão em pelo menos 2 ciclos (DSM-5-TR, critério F).', M, y, CW, 8.2, 'normal', C.ink) + 2;
   y = para('Endicott J, Nee J, Harrison W. Arch Womens Ment Health 2006;9:41-49 · Henz A et al. Rev Bras Ginecol Obstet 2018;40:20-25 · Eisenlohr-Moul TA et al. Am J Psychiatry 2017;174:51-59 · American Psychiatric Association. DSM-5-TR, 2022.', M, y, CW, 7.5, 'normal', C.muted) + 3;

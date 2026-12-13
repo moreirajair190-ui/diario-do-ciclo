@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 
 const { publicKey, privateKey } = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']);
 const jwk = { ...(await crypto.subtle.exportKey('jwk', publicKey)), kid: 'k1', alg: 'RS256', use: 'sig' };
-globalThis.fetch = async (url) => ({ ok: true, json: async () => ({ keys: [jwk] }), url });
+let fetches = 0;
+globalThis.fetch = async (url) => { fetches++; return { ok: true, json: async () => ({ keys: [jwk] }), url }; };
 
 const { verifyAppleIdToken, verifyGoogleIdToken } = await import('../../lib/auth.js');
 const b64 = (o) => Buffer.from(typeof o === 'string' ? o : JSON.stringify(o)).toString('base64url');
@@ -45,4 +46,24 @@ test('Google: aceita cliente web e cliente iOS extra; exige e-mail verificado', 
   assert.equal((await verifyGoogleIdToken(await token(g({ aud: 'ios-id' })), 'web-id', ['ios-id'])).sub, '123');
   await assert.rejects(verifyGoogleIdToken(await token(g({ aud: 'ios-id' })), 'web-id', [undefined]), /aud/);
   await assert.rejects(verifyGoogleIdToken(await token(g({ email_verified: false })), 'web-id'), /verificado/);
+});
+
+test('recusa token sem exp ou com exp não numérico, e iat no futuro', async () => {
+  const semExp = apple(); delete semExp.exp;
+  await assert.rejects(verifyAppleIdToken(await token(semExp), ['app.lunea.tdpm.web'], 'n1'), /expirado/);
+  await assert.rejects(verifyAppleIdToken(await token(apple({ exp: 'nunca' })), ['app.lunea.tdpm.web'], 'n1'), /expirado/);
+  await assert.rejects(verifyAppleIdToken(await token(apple({ exp: String(now() + 600) })), ['app.lunea.tdpm.web'], 'n1'), /expirado/);
+  await assert.rejects(verifyAppleIdToken(await token(apple({ exp: null })), ['app.lunea.tdpm.web'], 'n1'), /expirado/);
+  await assert.rejects(verifyAppleIdToken(await token(apple({ iat: now() + 3600 })), ['app.lunea.tdpm.web'], 'n1'), /iat/);
+  assert.equal((await verifyAppleIdToken(await token(apple({ iat: now() - 5 })), ['app.lunea.tdpm.web'], 'n1')).sub, '001.abc');
+});
+test('recusa alg none/HS256, token sem kid e kid desconhecido (sem buscar as chaves de novo a cada pedido)', async () => {
+  const p = b64(apple());
+  await assert.rejects(verifyAppleIdToken(`${b64({ alg: 'none', kid: 'k1' })}.${p}.`, ['app.lunea.tdpm.web'], 'n1'), /algoritmo/);
+  await assert.rejects(verifyAppleIdToken(`${b64({ alg: 'HS256', kid: 'k1' })}.${p}.${b64('x')}`, ['app.lunea.tdpm.web'], 'n1'), /algoritmo/);
+  await assert.rejects(verifyAppleIdToken(`${b64({ alg: 'RS256' })}.${p}.${b64('x')}`, ['app.lunea.tdpm.web'], 'n1'), /formato/);
+  const before = fetches;
+  await assert.rejects(verifyAppleIdToken(await token(apple(), { kid: 'outra' }), ['app.lunea.tdpm.web'], 'n1'), /chave desconhecida/);
+  await assert.rejects(verifyAppleIdToken(await token(apple(), { kid: 'outra2' }), ['app.lunea.tdpm.web'], 'n1'), /chave desconhecida/);
+  assert.equal(fetches, before);
 });

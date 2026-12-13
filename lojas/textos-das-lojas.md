@@ -17,7 +17,7 @@ Os itens marcados com **[PREENCHER]** dependem de você.
 | Política de privacidade | https://lunea-7uk.pages.dev/privacidade.html |
 | Termos de uso | https://lunea-7uk.pages.dev/termos.html |
 | Exclusão de conta (Play pede este link) | https://lunea-7uk.pages.dev/privacidade.html#exclusao |
-| E-mail de suporte | **[PREENCHER]** (troque também `[EMAIL_DE_CONTATO]` em `app/privacidade.html`) |
+| E-mail de suporte | **[PREENCHER]** (o mesmo e-mail vai na variável `LUNEA_EMAIL` do `build.py`, que preenche `[EMAIL_DE_CONTATO]` na política e nos termos; o nome do controlador vai em `LUNEA_CONTROLADOR`) |
 | Site / URL de suporte | https://lunea-7uk.pages.dev |
 
 ---
@@ -67,9 +67,9 @@ O Lúnea organiza o seu autorregistro e não faz diagnóstico. Leve o relatório
 **Declaração de apps de saúde:** marcar "Monitoramento de saúde menstrual / saúde da mulher" e "Saúde mental e comportamental". Não é dispositivo médico regulado.
 
 **Segurança dos dados (Data safety):**
-- O app coleta ou compartilha dados? **Sim, coleta** (só com login). Compartilha com terceiros? **Não**.
+- O app coleta ou compartilha dados? **Sim, coleta** (só com login e depois do aceite no app). Compartilha com terceiros? **Não** (a Cloudflare guarda os dados como prestadora de serviço/operadora, o que o formulário não conta como compartilhamento).
 - Os dados são criptografados em trânsito? **Sim**.
-- A pessoa pode pedir a exclusão? **Sim** (dentro do app e pelo link acima).
+- A pessoa pode pedir a exclusão? **Sim** (dentro do app, pelo site sem instalar o app e por e-mail; o link acima descreve os três caminhos).
 - Tipos coletados (todos **opcionais**, finalidade **Funcionalidade do app** e **Gerenciamento de conta**, sem uso para publicidade):
   - Informações pessoais → **Nome**, **Endereço de e-mail**, **IDs de usuário**
   - Saúde e condicionamento físico → **Informações de saúde**
@@ -103,6 +103,6 @@ O Lúnea organiza o seu autorregistro e não faz diagnóstico. Leve o relatório
 **Informações para a revisão (App Review):**
 - Login: **não é necessário**. Não forneça conta de teste; escreva nas notas:
 
-> O Lúnea funciona sem login. Para ver todos os recursos com dados, na primeira tela toque em "Começar", avance e toque em "Explorar com dados de exemplo". O login (Google ou Apple) é opcional e serve apenas para guardar uma cópia dos registros na nuvem. A exclusão da conta está em Mais → Conta → "Excluir conta e dados da nuvem" e também revoga o acesso do app à conta Apple. O app não faz diagnóstico; ele organiza o diário DRSP e aplica o método C-PASS publicado (Eisenlohr-Moul et al., 2017), sempre orientando a avaliação por um profissional.
+> O Lúnea funciona sem login. Para ver todos os recursos com dados, na primeira tela toque em "Começar", avance e toque em "Explorar com dados de exemplo". O login (Google ou Apple) é opcional e serve apenas para guardar uma cópia dos registros na nuvem. A exclusão da conta está em Mais → Conta → "Excluir conta e dados da nuvem" e também solicita à Apple a revogação do acesso do app à conta Apple. O app não faz diagnóstico; ele organiza o diário DRSP e aplica o método C-PASS publicado (Eisenlohr-Moul et al., 2017), sempre orientando a avaliação por um profissional.
 
 - Contato para a revisão: **[PREENCHER: nome, telefone, e-mail]**

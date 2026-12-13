@@ -17,10 +17,10 @@ Guia passo a passo. O que dá para fazer em código **já está feito**. Sobram 
 
 ## Antes de tudo (vale para as duas lojas)
 
-- [ ] Troque `[EMAIL_DE_CONTATO]` em `app/privacidade.html` e `app/termos.html` por um e-mail real de suporte.
+- [ ] **Contato e controlador.** A política e os termos usam os marcadores `[EMAIL_DE_CONTATO]` e `[NOME_DO_CONTROLADOR]` (seu nome completo ou a razão social). Preencha-os no build, sem editar os arquivos: `$env:LUNEA_EMAIL = "..."; $env:LUNEA_CONTROLADOR = "..."; python build.py`. Enquanto faltarem, o build imprime um AVISO: não publique nem envie para as lojas assim. O e-mail precisa ser lido de verdade: é por ele que chegam pedidos de exclusão de conta e de dados (a política promete resposta em até 15 dias).
 - [ ] **Domínio próprio (recomendado, opcional).** Ex.: `lunea.app`. Se trocar de domínio **depois** de publicar, você terá de atualizar Google, Apple, o app iPhone e o vínculo do Android. Então decida antes. Os pontos a atualizar estão marcados com "domínio" neste guia.
 - [ ] **Licença do DRSP.** O DRSP é de Endicott, Nee e Harrison (2006). Confirme com os autores ou com a Columbia University se o uso em um app distribuído nas lojas é livre. O C-PASS é um método publicado e pode ser aplicado.
-- [ ] **LGPD.** Dados de saúde são dados sensíveis. O app já pede consentimento (login opcional) e permite excluir tudo. Recomendado: indicar um encarregado (DPO) e um e-mail de contato.
+- [ ] **LGPD.** Dados de saúde são dados sensíveis. Antes de liberar o login, o app pede um aceite específico e destacado para guardar os registros na nuvem, e permite excluir tudo (no app, pelo site ou por e-mail). A política nomeia o controlador como encarregado e declara a Cloudflare (operadora, com transferência internacional), o Google Fonts e o script de login do Google. Não há exclusão automática de contas paradas; se quiser prometer um prazo de retenção, primeiro implemente a rotina.
 
 ---
 
@@ -135,11 +135,11 @@ No Xcode:
 
 **Apple**
 - Revisão humana a cada versão. Os pontos que mais derrubam apps como o Lúnea:
-  - **4.2 Funcionalidade mínima**: "é só um site". Já está mitigado (login nativo, offline, recursos de app).
-  - **5.1.1(v) Exclusão de conta**: se há criação de conta, precisa haver exclusão dentro do app. ✔ já existe e revoga o token da Apple.
+  - **4.2 Funcionalidade mínima**: "é só um site". Já está mitigado (login nativo, funciona offline depois da primeira abertura com internet, recursos de app).
+  - **5.1.1(v) Exclusão de conta**: se há criação de conta, precisa haver exclusão dentro do app. ✔ já existe e pede à Apple a revogação do token.
   - **4.8 Serviços de login**: quem oferece login com Google precisa oferecer uma opção como "Entrar com a Apple". ✔
   - **1.4.1 Saúde**: não prometer diagnóstico e citar a metodologia. ✔ (texto das notas de revisão já preparado)
-  - **2.1 Completude**: nada de botões quebrados ou textos provisórios. Preencha o e-mail de contato!
+  - **2.1 Completude**: nada de botões quebrados ou textos provisórios. Preencha o e-mail de contato e o nome do controlador (variáveis `LUNEA_EMAIL` e `LUNEA_CONTROLADOR` no build)!
 - Se recusarem, você responde pelo Resolution Center ou corrige e envia de novo.
 
 **Atualizações depois de publicado**

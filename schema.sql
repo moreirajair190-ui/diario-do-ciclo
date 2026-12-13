@@ -1,6 +1,6 @@
--- Banco D1 do Lúnea: usuários (login Google), sessões e cópia dos dados do app.
+-- Banco D1 do Lúnea: usuários (login Google ou Apple), sessões e cópia dos dados do app.
 CREATE TABLE IF NOT EXISTS users (
-  id TEXT PRIMARY KEY,          -- "sub" do Google
+  id TEXT PRIMARY KEY,          -- "sub" do Google, ou "apple:<sub>" para contas Apple
   email TEXT NOT NULL,
   name TEXT,
   picture TEXT,
@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE TABLE IF NOT EXISTS user_data (
   user_id TEXT PRIMARY KEY,
-  data TEXT NOT NULL,           -- JSON {settings, entries}
+  data TEXT NOT NULL,           -- JSON {settings, entries, deleted}
   updated_at INTEGER NOT NULL
 );
 -- Login com a Apple: refresh token guardado só para revogar o acesso quando a conta é excluída (exigência da App Store).

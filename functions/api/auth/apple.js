@@ -15,7 +15,7 @@ export async function onRequestPost({ request, env }) {
   const name = [body.givenName, body.familyName].filter(Boolean).join(' ').slice(0, 80);
   await upsertUser(env, { id, email: p.email || '', name, picture: '' });
   await appleStoreRefreshToken(env, id, env.APPLE_BUNDLE_ID, body.authorizationCode, null);
-  const h = new Headers({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  const h = new Headers({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
   h.append('set-cookie', CLEAR);
   h.append('set-cookie', await createSession(env, id));
   return new Response(JSON.stringify({ ok: true }), { status: 200, headers: h });

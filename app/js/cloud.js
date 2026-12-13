@@ -1,17 +1,19 @@
 // Conta (Google ou Apple) e cópia dos dados na nuvem (Cloudflare Pages Functions + D1).
 // No site e no Android (TWA) o login usa as páginas do Google/Apple; no app iOS (Capacitor) usa os plugins nativos.
 // O app continua funcionando 100% offline; a nuvem é opcional e só é usada depois do login.
+export { mergeData } from './state.js'; // regras de mesclagem aparelho + nuvem (puras, testadas em tests/)
 
 let config = null;
 let gisPromise = null;
 
 export async function cloudConfig() {
   if (config) return config;
+  // só guarda a resposta boa: uma falha (offline, erro momentâneo) é consultada de novo na próxima vez
   try {
     const r = await fetch('api/config', { cache: 'no-store' });
-    config = r.ok ? await r.json() : { googleClientId: null };
-  } catch (e) { config = { googleClientId: null }; }
-  return config;
+    if (r.ok) { config = await r.json(); return config; }
+  } catch (e) { /* offline */ }
+  return { googleClientId: null };
 }
 export const cloudAvailable = async () => { const c = await cloudConfig(); return !!(c.googleClientId || c.apple); };
 
@@ -32,7 +34,7 @@ async function api(path, opts = {}) {
   const r = await fetch(`api/${path}`, { credentials: 'same-origin', cache: 'no-store', ...opts, headers: { 'content-type': 'application/json', ...(opts.headers || {}) } });
   let body = null;
   try { body = await r.json(); } catch (e) { /* sem corpo */ }
-  if (!r.ok) { const err = new Error(body?.error || `Erro ${r.status}`); err.status = r.status; throw err; }
+  if (!r.ok) { const err = new Error(body?.error || `Erro ${r.status}`); err.status = r.status; if (body?.updatedAt !== undefined) err.updatedAt = body.updatedAt; throw err; }
   return body;
 }
 
@@ -113,23 +115,6 @@ export async function signOut() {
 }
 export const deleteAccount = () => api('account', { method: 'DELETE' });
 export const pull = () => api('data');
-export const push = (data) => api('data', { method: 'PUT', body: JSON.stringify({ data }) });
-
-// Junta os dados deste aparelho com os da nuvem sem perder registros:
-// dias que só existem de um lado entram; no conflito, fica o dia com mais itens respondidos (empate: o deste aparelho).
-export function mergeData(local, remote) {
-  if (!remote) return local;
-  const count = (e) => (e?.r ? Object.keys(e.r).length : 0) + (e?.flow && e.flow !== 'none' ? 1 : 0) + (e?.note ? 1 : 0) + (e?.tags?.length ? 1 : 0);
-  const entries = { ...remote.entries };
-  for (const [d, e] of Object.entries(local.entries || {})) {
-    const r = entries[d];
-    entries[d] = !r || count(e) >= count(r) ? e : r;
-  }
-  const settings = { ...remote.settings, ...local.settings };
-  settings.pin = local.settings?.pin || ''; // o PIN vale só para este aparelho
-  if (!local.settings?.name && remote.settings?.name) settings.name = remote.settings.name;
-  if (!local.settings?.lastPeriod && remote.settings?.lastPeriod) settings.lastPeriod = remote.settings.lastPeriod;
-  const tr = new Map([...(remote.settings?.treatments || []), ...(local.settings?.treatments || [])].map((t) => [`${t.name}|${t.start}`, t]));
-  settings.treatments = [...tr.values()];
-  return { settings, entries };
-}
+// Envia a cópia. `baseUpdatedAt` é o updatedAt da última versão que este aparelho leu da nuvem (null/0 se nunca leu).
+// Se outro aparelho gravou depois disso, o servidor recusa com 409: o erro traz err.status === 409 e err.updatedAt.
+export const push = (data, baseUpdatedAt = null) => api('data', { method: 'PUT', body: JSON.stringify({ data, baseUpdatedAt: baseUpdatedAt || 0 }) });

@@ -1,18 +1,26 @@
 // Lúnea — app principal (PWA, sem build)
 import { SCALE, DOMAINS, ITEMS, SECTIONS, ALL_IDS, itemById } from './data.js';
-import { parseISO, addDays, diffDays, todayISO, cycleDayFrom, findOnsets, cycleLengths, predictNextOnset, analyzeAll, STATUS_TEXT, CYCLE_DX_TEXT } from './cpass.js';
+import { parseISO, addDays, diffDays, todayISO, cycleDayFrom, findOnsets, cycleLengths, predictNextOnset, analyzeAll, STATUS_TEXT, cycleDxLabel } from './cpass.js';
 import { esc, fmtShort, signalFn, cpassPanel, CHART_LEGEND, averageProfile, profileChart, overlayChart, domainBars, heatmap, HEAT_LEGEND, cycleRing, cycleMap, CMAP_LEGEND } from './charts.js';
 import { ARTICLES, CRISIS_HTML } from './learn.js';
 import { makeDemo } from './demo.js';
 import { makeReportPDF } from './pdf.js';
 import * as cloud from './cloud.js';
+import { sanitizeState, isISODate } from './state.js';
 
-const VERSION = '5.2';
+const VERSION = '5.3';
 const KEY = 'ciclo-tdpm.v1';
 const DEFAULTS = {
   settings: { name: '', cycleLen: 28, periodLen: 5, lastPeriod: null, reminder: '21:00', onboarded: false, demo: false, theme: 'light', themeV: 2, treatments: [] },
   entries: {},
+  deleted: { entries: {}, treatments: {} },
 };
+// Todo dado que entra (aparelho, backup ou nuvem) passa por sanitizeState: só datas, notas e ajustes válidos seguem adiante.
+function normalize(raw) {
+  const clean = sanitizeState(raw);
+  if (!clean) return null;
+  return { settings: { ...DEFAULTS.settings, ...clean.settings }, entries: clean.entries, deleted: { entries: {}, treatments: {}, ...clean.deleted } };
+}
 let S = load();
 const ui = { mapCycle: '', route: null, calMonth: null, calAnim: '', ptab: 'geral', signal: 'core', heat: 42, ob: 0, obDir: '', ci: null, ciReturn: 'hoje' };
 let installEvt = null;
@@ -20,34 +28,81 @@ let installEvt = null;
 function load() {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY));
-    if (raw && raw.entries) {
-      const settings = { ...DEFAULTS.settings, ...raw.settings };
-      if (!raw.settings?.themeV) { settings.theme = 'light'; settings.themeV = 2; }
-      return { settings, entries: raw.entries };
+    const st = normalize(raw);
+    if (st) {
+      if (!raw.settings?.themeV) { st.settings.theme = 'light'; st.settings.themeV = 2; }
+      if (!raw.deleted) st.deleted.from = Date.now(); // dados da 5.2: marcas de exclusão anteriores a este momento não apagam dias antigos
+      return st;
     }
   } catch (e) { /* dados corrompidos: recomeça */ }
   return structuredClone(DEFAULTS);
 }
 const CLOUD_KEY = 'lunea-cloud';
 let cloudUser = (() => { try { return JSON.parse(localStorage.getItem(CLOUD_KEY)); } catch (e) { return null; } })();
-const setCloudUser = (u) => { cloudUser = u; if (u) localStorage.setItem(CLOUD_KEY, JSON.stringify(u)); else localStorage.removeItem(CLOUD_KEY); };
+const setCloudUser = (u) => { cloudUser = u; try { if (u) localStorage.setItem(CLOUD_KEY, JSON.stringify(u)); else localStorage.removeItem(CLOUD_KEY); } catch (e) { /* armazenamento indisponível */ } };
+// Conta à qual os registros deste aparelho já foram ligados (para não misturar diários de contas diferentes).
+const OWNER_KEY = 'lunea-owner';
 let pushTimer = null;
+let syncError = false;
 function schedulePush(delay = 2500) {
   if (!cloudUser || S.settings.demo) return;
   clearTimeout(pushTimer);
   pushTimer = setTimeout(pushNow, delay);
 }
-async function pushNow() {
-  if (!cloudUser || !navigator.onLine || S.settings.demo) return; // dados de demonstração nunca vão para a nuvem
+const paintSync = () => document.querySelectorAll('[data-sync-label]').forEach((el) => { el.textContent = syncLabel(); });
+// Envia a cópia para a nuvem. O servidor só aceita se ninguém gravou depois da nossa última leitura;
+// em conflito (409) baixa, junta os dois lados e tenta de novo. Devolve true quando a nuvem ficou em dia.
+async function pushNow(retry = 1) {
+  if (!cloudUser || S.settings.demo) return false; // dados de demonstração nunca vão para a nuvem
+  if (!navigator.onLine) { syncError = true; paintSync(); return false; }
   try {
-    const r = await cloud.push({ ...S, settings: { ...S.settings, pin: '' } });
+    const r = await cloud.push({ settings: { ...S.settings, pin: '' }, entries: S.entries, deleted: S.deleted }, cloudUser.lastSync || null);
     setCloudUser({ ...cloudUser, lastSync: r.updatedAt });
-    document.querySelectorAll('[data-sync-label]').forEach((el) => { el.textContent = syncLabel(); });
+    syncError = false;
+    paintSync();
+    return true;
   } catch (e) {
-    if (e.status === 401) { setCloudUser(null); toast('Sua sessão expirou. Entre de novo para sincronizar.'); }
+    if (e.status === 401) { setCloudUser(null); toast('Sua sessão expirou. Entre de novo para sincronizar.'); return false; }
+    if (e.status === 409 && retry > 0) {
+      try {
+        const remote = await cloud.pull();
+        adoptRemote(remote);
+        softRefresh();
+        return await pushNow(retry - 1);
+      } catch (e2) { /* cai no erro abaixo */ }
+    }
+    syncError = true;
+    paintSync();
+    return false;
   }
 }
-const save = () => { localStorage.setItem(KEY, JSON.stringify(S)); schedulePush(); };
+// Junta o que veio da nuvem com o que está no aparelho e passa a considerar aquela versão como lida.
+// Redesenha depois de receber dados da nuvem; com bloqueio, folha ou check-in abertos, fica para quando fecharem.
+let needsRefresh = false;
+function softRefresh() {
+  if (parseHash().name === 'checkin' || document.querySelector('.scrim, .lock')) { needsRefresh = true; return; }
+  needsRefresh = false;
+  refresh();
+}
+const flushRefresh = () => { if (needsRefresh) setTimeout(softRefresh, 420); };
+function adoptRemote(remote) {
+  const clean = remote?.data ? normalize(remote.data) : null;
+  if (clean) {
+    const m = normalize(cloud.mergeData(S, clean)) || S;
+    m.settings.pin = S.settings.pin || '';
+    S = m;
+    persist();
+  }
+  if (cloudUser) setCloudUser({ ...cloudUser, lastSync: remote?.updatedAt || null });
+}
+function persist() {
+  try { localStorage.setItem(KEY, JSON.stringify(S)); return true; } catch (e) {
+    toast('Sem espaço para salvar neste aparelho. Faça um backup e libere espaço.');
+    return false;
+  }
+}
+const save = () => { persist(); schedulePush(); };
+const saveSettings = () => { S.settings.u = Date.now(); save(); };
 
 const $app = document.getElementById('app');
 const TODAY = () => todayISO();
@@ -67,8 +122,13 @@ function toast(msg) {
   const t = document.createElement('div');
   t.className = 'toast';
   t.textContent = msg;
+  const ms = Math.min(8000, Math.max(2600, msg.length * 70));
+  t.style.animationDuration = `${ms}ms`;
   document.body.appendChild(t);
-  setTimeout(() => t.remove(), 2700);
+  setTimeout(() => t.remove(), ms + 100);
+  // leitores de tela: a mensagem é anunciada pela região viva #live
+  const live = document.getElementById('live');
+  if (live) { live.textContent = ''; requestAnimationFrame(() => { live.textContent = msg; }); }
 }
 function haptic(ms = 8) { try { navigator.vibrate?.(ms); } catch (e) { /* sem suporte */ } }
 
@@ -128,9 +188,16 @@ function getEntry(d) {
   if (!S.entries[d].r) S.entries[d].r = {};
   return S.entries[d];
 }
+// Carimba o dia como alterado agora: na sincronização vence a versão mais recente de cada dia.
+function touch(d) {
+  const e = getEntry(d);
+  e.u = Date.now();
+  delete S.deleted.entries[d];
+  return e;
+}
 function cleanupEntry(d) {
   const e = S.entries[d];
-  if (e && (!e.flow || e.flow === 'none') && !answered(e) && !e.note && !(e.tags || []).length) delete S.entries[d];
+  if (e && (!e.flow || e.flow === 'none') && !answered(e) && !e.note && !(e.tags || []).length) { delete S.entries[d]; S.deleted.entries[d] = Date.now(); }
 }
 
 function cycleInfo(date = TODAY()) {
@@ -222,15 +289,24 @@ function onRoute() {
     startCheckin(r.params.d || TODAY());
   }
   ui.route = r.name;
-  transition(() => { draw(); window.scrollTo(0, 0); }, dir);
+  transition(() => { draw(); window.scrollTo(0, 0); focusTitle(); }, dir);
+}
+const TITLES = { hoje: 'Hoje', calendario: 'Calendário', padroes: 'Padrões', mais: 'Mais', checkin: 'Check-in', sos: 'Caixa SOS', relatorio: 'Relatório', ajustes: 'Ciclo e perfil', tratamentos: 'Tratamentos', aprender: 'Aprender', onboarding: 'Boas-vindas' };
+// Leitores de tela: ao trocar de tela o foco vai para o título (sem contorno visível para quem usa toque).
+function focusTitle() {
+  const h = $app.querySelector('h1');
+  if (!h) return;
+  h.setAttribute('tabindex', '-1');
+  h.focus({ preventScroll: true });
 }
 const VIEWS = {};
 function draw() {
   const r = parseHash();
-  const name = S.settings.onboarded ? (VIEWS[r.name] ? r.name : 'hoje') : 'onboarding';
+  const name = S.settings.onboarded ? (Object.hasOwn(VIEWS, r.name) && r.name !== 'onboarding' ? r.name : 'hoje') : 'onboarding';
   document.body.classList.toggle('hide-tabs', name === 'checkin' || name === 'onboarding');
+  document.title = `${TITLES[name] || 'Lúnea'} — Lúnea`;
   const tab = TABS.includes(name) ? name : PARENT[name];
-  document.querySelectorAll('.tabbar a[data-tab]').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
+  document.querySelectorAll('.tabbar a[data-tab]').forEach((a) => { const on = a.dataset.tab === tab; a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   $app.innerHTML = VIEWS[name](r.params);
   afterDraw();
 }
@@ -248,12 +324,16 @@ async function setupLoginButtons(gb) {
 }
 function refresh() {
   const y = window.scrollY;
+  if (breathT) breathStop(); // a tela será redesenhada: o exercício recomeça do botão
   draw();
   window.scrollTo(0, y);
 }
 function afterDraw() {
   const gb = document.getElementById('gbtn');
   if (gb) setupLoginButtons(gb);
+  document.querySelectorAll('.login-btns').forEach((b) => { b.inert = b.classList.contains('locked'); });
+  // estado selecionado também para leitores de tela (não só pela cor)
+  $app.querySelectorAll('.seg button, button.chip, .opt').forEach((b) => b.setAttribute('aria-pressed', b.classList.contains('on') || b.classList.contains('sel') ? 'true' : 'false'));
   $app.querySelectorAll('[data-count]').forEach((el) => {
     const target = Number(el.dataset.count);
     if (reduceMotion() || !Number.isFinite(target) || target === 0) return;
@@ -314,12 +394,25 @@ function showTip(el) {
 let sheetClose = null;
 function openSheet(html, onClose) {
   closeSheet(true);
+  const opener = document.activeElement;
   const scrim = document.createElement('div');
   scrim.className = 'scrim';
-  scrim.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`;
+  scrim.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" tabindex="-1"><div class="grab"></div><button class="sheet-x" type="button" aria-label="Fechar">${I.close}</button>${html}</div>`;
   document.body.appendChild(scrim);
-  scrim.addEventListener('click', (e) => { if (e.target === scrim) closeSheet(); });
+  scrim.addEventListener('click', (e) => { if (e.target === scrim || e.target.closest('.sheet-x')) closeSheet(); });
   const sh = scrim.querySelector('.sheet');
+  const h = sh.querySelector('h2');
+  if (h) { h.id = 'sheet-title'; sh.setAttribute('aria-labelledby', 'sheet-title'); }
+  sh.focus({ preventScroll: true });
+  // mantém o Tab dentro da folha enquanto ela está aberta
+  sh.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab') return;
+    const f = [...sh.querySelectorAll('button, a[href], input, select, textarea')].filter((x) => !x.disabled && x.offsetParent !== null);
+    if (!f.length) return;
+    const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && (document.activeElement === first || document.activeElement === sh)) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
   let startY = null;
   sh.addEventListener('touchstart', (e) => { if (sh.scrollTop <= 0) startY = e.touches[0].clientY; }, { passive: true });
   sh.addEventListener('touchmove', (e) => { if (startY != null) sh.style.transform = `translateY(${Math.max(0, e.touches[0].clientY - startY)}px)`; }, { passive: true });
@@ -333,6 +426,7 @@ function openSheet(html, onClose) {
     scrim.classList.add('closing');
     setTimeout(() => scrim.remove(), 220);
     onClose?.();
+    if (opener?.isConnected) opener.focus?.({ preventScroll: true });
   };
   return scrim;
 }
@@ -342,12 +436,14 @@ function closeSheet(instant = false) {
   sheetClose = null;
   if (instant) document.querySelectorAll('.scrim').forEach((s) => s.remove());
   else f();
+  flushRefresh();
 }
-function confirmSheet({ title, body, ok = 'Confirmar', danger = false }) {
+function confirmSheet({ title, body, ok = 'Confirmar', danger = false, overLock = false }) {
   return new Promise((resolve) => {
     let result = false;
     const scrim = openSheet(`<div class="dialog"><h2>${esc(title)}</h2><p class="sub" style="margin-top:8px">${body}</p>
       <div class="row"><button class="btn" data-dlg="0">Cancelar</button><button class="btn ${danger ? 'coral' : 'primary'}" data-dlg="1">${esc(ok)}</button></div></div>`, () => resolve(result));
+    if (overLock) scrim.classList.add('over-lock');
     scrim.querySelectorAll('[data-dlg]').forEach((b) => b.addEventListener('click', () => { result = b.dataset.dlg === '1'; closeSheet(); }));
   });
 }
@@ -472,6 +568,7 @@ VIEWS.hoje = function viewToday() {
 };
 
 function openDay(d) {
+  if (!isISODate(d)) return;
   const today = TODAY();
   const e = S.entries[d] || { flow: 'none', r: {} };
   const info = cycleInfo(d);
@@ -479,7 +576,7 @@ function openDay(d) {
   const future = d > today;
   const top = topSymptoms(e).slice(0, 8);
   const flowSeg = future ? '' : `<div class="section-title" style="margin-top:6px">Sangramento</div>
-    <div class="seg coral">${[['none', 'Nenhum'], ['S', 'Escape'], ['M', 'Menstruação']].map(([v, l]) => `<button class="${(e.flow || 'none') === v ? 'on' : ''}" data-flow="${v}">${l}</button>`).join('')}</div>`;
+    <div class="seg coral">${[['none', 'Nenhum'], ['S', 'Escape'], ['M', 'Menstruação']].map(([v, l]) => `<button class="${(e.flow || 'none') === v ? 'on' : ''}" aria-pressed="${(e.flow || 'none') === v}" data-flow="${v}">${l}</button>`).join('')}</div>`;
   let body;
   if (future) body = '<p class="muted">Dia futuro. Os registros ficam disponíveis no próprio dia.</p>';
   else if (n) body = `<div class="section-title">Sintomas (${n}/${ALL_IDS.length})</div>${top.length ? `<div class="chips">${top.map((it) => `<span class="chip"><i style="background:var(--s${e.r[it.id]})"></i>${esc(it.short)} · ${e.r[it.id]}</span>`).join('')}</div>` : '<p class="muted">Sem sintomas relevantes neste dia.</p>'}`;
@@ -489,13 +586,13 @@ function openDay(d) {
     ${flowSeg}${body}${note}
     ${future ? '' : `<button class="btn primary block" style="margin-top:18px" data-sheet-go="${d}">${n ? `${I.edit} Editar registro` : `${I.plus} Registrar sintomas`}</button>`}`, () => refresh());
   scrim.querySelectorAll('[data-flow]').forEach((b) => b.addEventListener('click', () => {
-    const en = getEntry(d);
+    const en = touch(d);
     en.flow = b.dataset.flow;
     en.flowSet = true;
     cleanupEntry(d);
     save();
     haptic();
-    scrim.querySelectorAll('[data-flow]').forEach((x) => x.classList.toggle('on', x === b));
+    scrim.querySelectorAll('[data-flow]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
     toast(b.dataset.flow === 'M' ? 'Menstruação registrada' : b.dataset.flow === 'S' ? 'Escape registrado' : 'Sem sangramento');
   }));
   scrim.querySelector('[data-sheet-go]')?.addEventListener('click', () => { closeSheet(true); go(`checkin?d=${d}`); });
@@ -513,7 +610,7 @@ function firstStep(d) {
   return sectionIndexOf(ALL_IDS[firstUnanswered(e)]);
 }
 function startCheckin(d) {
-  if (d > TODAY()) d = TODAY();
+  if (!isISODate(d) || d > TODAY()) d = TODAY();
   ui.ci = { d, step: firstStep(d), dir: '', p: 0, celebrate: false };
 }
 function ciGo(step, dir = 'fwd') {
@@ -576,7 +673,7 @@ VIEWS.checkin = function viewCheckin() {
       ${needsCrisis(e) ? crisisCard() : ''}
       <div class="section-title">O que mais aconteceu? <small style="text-transform:none;letter-spacing:0;font-weight:600">(opcional)</small></div>
       <div class="chips factors">${FACTORS.map(([k, l]) => `<button class="chip ${tags.includes(k) ? 'on' : ''}" data-act="ci-tag" data-k="${k}">${l}</button>`).join('')}</div>
-      <label class="field" style="margin-top:16px"><span>Anotação (opcional)</span><textarea data-note="${d}" placeholder="Algo marcante? Remédios, eventos, sono…">${esc(e.note || '')}</textarea></label>`;
+      <label class="field" style="margin-top:16px"><span>Anotação (opcional)</span><textarea data-note="${d}" maxlength="4000" placeholder="Algo marcante? Remédios, eventos, sono…">${esc(e.note || '')}</textarea></label>`;
     foot = `<button class="btn" data-act="ci-go" data-s="0" data-dir="back">${I.edit} Editar respostas</button><button class="btn primary" data-act="ci-close">Concluir</button>`;
   } else {
     const sec = SECTIONS[step];
@@ -632,7 +729,7 @@ VIEWS.calendario = function viewCalendar() {
   const periodLens = onsets.map((o) => { let k = 0; while (['M', 'S'].includes(S.entries[addDays(o, k)]?.flow)) k++; return Math.max(k, 1); });
   const info = cycleInfo(today);
   const rows = onsets.map((o, i) => ({ o, len: i < onsets.length - 1 ? diffDays(o, onsets[i + 1]) : null, pl: periodLens[i] }));
-  const scale = Math.max(35, ...lens, info?.cd || 0);
+  const scale = Math.max(35, ...rows.map((r) => r.len || 0), info?.cd || 0);
   const w = (x) => `${((Math.max(0, x) / scale) * 100).toFixed(1)}%`;
   let cyc = '';
   for (const r of rows.slice(-6).reverse()) {
@@ -661,6 +758,14 @@ VIEWS.calendario = function viewCalendar() {
 
 // ------------------------------------------------------------------ PADRÕES
 const TONE = { neutral: 'info', strong: 'alert', mid: 'warn', soft: 'ok' };
+// Explica por que ciclos com muitos sintomas não entraram como TDPM (maioria dos ciclos e prejuízo funcional).
+function dxNotes(res) {
+  const n = [];
+  if (res.analyzable >= 2 && res.nPMDD) n.push(`${res.nPMDD} de ${plural(res.analyzable, 'ciclo analisado cumpre', 'ciclos analisados cumprem')} todos os critérios.`);
+  if (res.pmddMinority) n.push('O DSM-5 pede o padrão na maioria dos ciclos; continue registrando.');
+  if (res.nNoImpair > 0) n.push(`${plural(res.nNoImpair, 'ciclo teve', 'ciclos tiveram')} 5 ou mais grupos de sintomas cíclicos, mas sem prejuízo no trabalho, nas atividades ou nas relações (últimas perguntas do check-in).`);
+  return n.length ? `<p style="margin-top:8px"><small>${n.join(' ')}</small></p>` : '';
+}
 function signalOptions() {
   const o = [['core', 'Emocionais centrais']];
   for (const d of DOMAINS) o.push(['d:' + d.key, d.name]);
@@ -691,14 +796,14 @@ function domainRowsFor(cycles) {
 }
 
 VIEWS.padroes = function viewPatterns(params) {
-  if (params.t) ui.ptab = params.t;
+  if (['geral', 'ciclos', 'sintomas', 'mapa'].includes(params.t)) ui.ptab = params.t;
   const today = TODAY();
   const res = analyzeAll(S.entries, today);
   const st = STATUS_TEXT[res.status];
   const days = Object.values(S.entries).filter((x) => answered(x) > 0).length;
   let h = `<div class="view stagger">
     <div class="head"><div class="grow"><h1>Padrões</h1></div><a class="icon-btn" href="#/relatorio" aria-label="Relatório">${I.file}</a></div>
-    <div class="status-hero ${TONE[st.tone] || 'info'}"><span class="tag">Análise C-PASS · DSM-5-TR</span><h2>${esc(st.title)}</h2><p>${esc(st.body)}</p>
+    <div class="status-hero ${TONE[st.tone] || 'info'}"><span class="tag">Análise C-PASS · DSM-5-TR</span><h2>${esc(st.title)}</h2><p>${esc(st.body)}</p>${dxNotes(res)}
       <div class="stats"><div><b data-count="${res.analyzable}">${res.analyzable}</b><span>ciclos analisáveis (mín. 2)</span></div><div><b data-count="${res.nPMDD}">${res.nPMDD}</b><span>compatíveis com TDPM</span></div><div><b data-count="${days}">${days}</b><span>dias registrados</span></div></div></div>`;
   if (!res.onsets.length || days < 3) {
     return h + `<div class="card empty"><div class="art">${logoSVG(true)}</div><h2>Seus gráficos aparecem aqui</h2><p>Faça o check-in diário e marque a menstruação. Com alguns dias registrados você já vê as primeiras curvas.</p><a class="btn primary" href="#/checkin">${I.plus} Fazer check-in</a></div></div>`;
@@ -734,7 +839,7 @@ VIEWS.padroes = function viewPatterns(params) {
     for (const c of list) {
       const tr = activeTreatments(c.onset);
       const chips = tr.length ? `<div style="margin:-2px 0 8px">${tr.map((t) => `<span class="treat-band">${esc(t.name)}</span>`).join('')}</div>` : '';
-      const sub = c.sufficient ? CYCLE_DX_TEXT[c.diagnosis] || 'Sem padrão pré-menstrual' : c.diagnosis === 'in_progress' ? 'Em andamento — entra na análise depois do dia 10' : `Dados insuficientes (pré ${c.coverage.pre}/7 · pós ${c.coverage.post}/7 dias)`;
+      const sub = c.sufficient ? cycleDxLabel(c) || 'Sem padrão pré-menstrual' : c.diagnosis === 'in_progress' ? 'Em andamento — entra na análise depois do dia 10' : `Dados insuficientes (pré ${c.coverage.pre}/7 · pós ${c.coverage.post}/7 dias)`;
       h += cpassPanel(S.entries, c.onset, fn, { title: `Ciclo de ${fmtShort(c.onset)}`, subtitle: sub, met: c.sufficient ? signalMet(c, ui.signal) : null, chips });
       if (c.sufficient) {
         h += `<details class="article" style="margin-top:-6px"><summary><div class="t"><b style="font-size:14px">Grupos de sintomas neste ciclo</b><small class="muted">${c.count} de 11 cumprem os critérios</small></div>${sized(I.right, 20, 'class="chev"')}</summary>
@@ -850,11 +955,17 @@ async function sha(v) {
   const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`lunea:${v}`));
   return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
 }
-function closeLock(el) { el.classList.add('out'); setTimeout(() => el.remove(), 380); }
+// Enquanto o bloqueio está na tela, o conteúdo por baixo fica inerte (sem foco por teclado nem leitor de tela).
+const setInert = (on) => [$app, document.querySelector('.tabbar')].forEach((n) => { if (n) n.inert = on; });
+function closeLock(el) { setInert(false); el.classList.add('out'); setTimeout(() => el.remove(), 380); flushRefresh(); }
 function pinPad(title, sub, onDone, extra = '') {
   document.querySelector('.lock')?.remove();
   const el = document.createElement('div');
   el.className = 'lock';
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-modal', 'true');
+  el.setAttribute('aria-label', title);
+  el.tabIndex = -1;
   el.innerHTML = `<div class="lock-in"><div class="lock-logo">${logoSVG(true)}</div><h2>${title}</h2><p>${sub}</p><div class="pin-dots">${'<i></i>'.repeat(4)}</div>
     <div class="pad">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'].map((k) => (k ? `<button data-k="${k}" aria-label="${k === 'del' ? 'Apagar' : k}">${k === 'del' ? I.left : k}</button>` : '<span></span>')).join('')}</div>
     <div class="lock-extra">${extra}</div></div>`;
@@ -862,6 +973,12 @@ function pinPad(title, sub, onDone, extra = '') {
   let busy = false;
   const dotsBox = el.querySelector('.pin-dots');
   const paint = () => dotsBox.querySelectorAll('i').forEach((d, i) => d.classList.toggle('on', i < v.length));
+  // teclado físico: dígitos e Backspace
+  el.addEventListener('keydown', (ev) => {
+    if (document.querySelector('.scrim')) return;
+    const k = /^[0-9]$/.test(ev.key) ? ev.key : ev.key === 'Backspace' ? 'del' : null;
+    if (k) { ev.preventDefault(); el.querySelector(`[data-k="${k}"]`)?.click(); }
+  });
   el.addEventListener('click', async (ev) => {
     const b = ev.target.closest('[data-k]');
     if (!b || busy) return;
@@ -878,10 +995,13 @@ function pinPad(title, sub, onDone, extra = '') {
     if (r !== true) setTimeout(() => { v = ''; paint(); busy = false; }, r === false ? 420 : 150);
   });
   document.body.appendChild(el);
+  setInert(true);
+  el.focus({ preventScroll: true });
   return el;
 }
 function lockScreen() {
   if (!S.settings.pin || sessionStorage.getItem(UNLOCK) || document.querySelector('.lock')) return;
+  closeSheet(true); // nenhuma folha aberta (ex.: anotação do dia) pode ficar por cima do bloqueio
   const el = pinPad('Lúnea está bloqueado', 'Digite seu PIN de 4 dígitos', async (v, box) => {
     if (await sha(v) !== S.settings.pin) return false;
     sessionStorage.setItem(UNLOCK, '1');
@@ -889,10 +1009,13 @@ function lockScreen() {
     return true;
   }, '<button class="btn ghost sm" data-forgot>Esqueci o PIN</button>');
   el.querySelector('[data-forgot]').addEventListener('click', async () => {
-    const ok = await confirmSheet({ title: 'Esqueceu o PIN?', body: 'Por segurança, a única saída é <b>apagar todos os dados</b> deste aparelho. Se tiver um backup, você poderá restaurá-lo depois.', ok: 'Apagar e recomeçar', danger: true });
+    const ok = await confirmSheet({ title: 'Esqueceu o PIN?', body: `Por segurança, a única saída é <b>apagar todos os dados</b> deste aparelho${cloudUser ? ' e <b>sair da sua conta</b>. A cópia na nuvem continua guardada: para recuperá-la será preciso entrar de novo com a senha da conta' : ''}. Se tiver um arquivo de backup, você poderá restaurá-lo depois.`, ok: 'Apagar e recomeçar', danger: true, overLock: true });
     if (!ok) return;
+    clearTimeout(pushTimer);
+    if (cloudUser) { try { await cloud.signOut(); } catch (e) { /* offline: a sessão local é apagada abaixo */ } }
     localStorage.removeItem(KEY);
     localStorage.removeItem(CLOUD_KEY);
+    localStorage.removeItem(OWNER_KEY);
     sessionStorage.removeItem(UNLOCK);
     location.reload();
   });
@@ -900,11 +1023,22 @@ function lockScreen() {
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) hiddenAt = Date.now();
-  else if (S.settings.pin && hiddenAt && Date.now() - hiddenAt > 60000) { sessionStorage.removeItem(UNLOCK); lockScreen(); }
+  else {
+    const away = hiddenAt ? Date.now() - hiddenAt : 0;
+    if (S.settings.pin && away > 60000) { sessionStorage.removeItem(UNLOCK); lockScreen(); }
+    if (away > 30000) cloudStartup(); // voltou ao app: busca o que outro aparelho possa ter gravado
+  }
+});
+// Outra aba ou o app instalado alterou os dados: recarrega em vez de regravar uma cópia antiga por cima.
+window.addEventListener('storage', (ev) => {
+  if (ev.key === KEY && ev.newValue == null) { location.reload(); return; } // apagaram tudo na outra aba
+  if (ev.key !== KEY) return;
+  try { const st = normalize(JSON.parse(ev.newValue)); if (st) { S = st; if (parseHash().name !== 'checkin') refresh(); } } catch (e) { /* ignora */ }
 });
 
 // ------------------------------------------------------------------ CONTA E NUVEM
 function syncLabel() {
+  if (syncError) return navigator.onLine ? 'Não foi possível sincronizar — tentaremos de novo' : 'Sem internet — sincroniza quando a conexão voltar';
   if (!cloudUser?.lastSync) return 'Ainda não sincronizado';
   const min = Math.round((Date.now() - cloudUser.lastSync) / 60000);
   return min < 1 ? 'Sincronizado agora' : min < 60 ? `Sincronizado há ${min} min` : `Sincronizado em ${new Date(cloudUser.lastSync).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`;
@@ -919,27 +1053,51 @@ function accountCard() {
   }
   return `<div class="card cloud-card"><div class="row" style="align-items:flex-start"><i class="ic qi-primary" style="width:42px;height:42px;border-radius:14px;display:grid;place-items:center;flex:none">${I.shield}</i>
     <div class="grow"><b>Guarde seus registros na nuvem</b><p class="muted" style="font-size:13px;margin:4px 0 12px">Entre com sua conta Google ou Apple para não perder nada se trocar ou perder o celular e para usar em outros aparelhos. É opcional.</p></div></div>
-    <div class="login-btns"><div class="gbtn" id="gbtn"></div><button type="button" class="btn block social-btn apple" id="abtn" data-act="apple-login" hidden><svg width="17" height="20" viewBox="0 0 17 20" aria-hidden="true"><path fill="currentColor" d="M14.1 10.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.7-1-2.7-4.1zM11.5 3c.7-.9 1.2-2 1-3.2-1 0-2.3.7-3 1.6-.7.8-1.3 2-1.1 3.1 1.2.1 2.3-.6 3.1-1.5z"/></svg><span>Continuar com a Apple</span></button></div><p class="ref" style="margin:10px 0 0">Ao entrar, você concorda com os <a href="termos.html" target="_blank" rel="noopener">Termos de uso</a> e a <a href="privacidade.html" target="_blank" rel="noopener">Política de privacidade</a>.</p></div>`;
+    ${consentBox()}<div class="login-btns ${pendingConsent ? '' : 'locked'}"><div class="gbtn" id="gbtn"></div><button type="button" class="btn block social-btn apple" id="abtn" data-act="apple-login" hidden><svg width="17" height="20" viewBox="0 0 17 20" aria-hidden="true"><path fill="currentColor" d="M14.1 10.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.7-1-2.7-4.1zM11.5 3c.7-.9 1.2-2 1-3.2-1 0-2.3.7-3 1.6-.7.8-1.3 2-1.1 3.1 1.2.1 2.3-.6 3.1-1.5z"/></svg><span>Continuar com a Apple</span></button></div><p class="ref" style="margin:10px 0 0">A conta é opcional: sem ela, nada sai deste aparelho.</p></div>`;
 }
 async function finishGoogleLogin() {
   try {
     toast('Entrando…');
     const { user } = await cloud.me();
-    user.givenName = (user.name || '').split(' ')[0];
-    setCloudUser({ email: user.email, name: user.name, picture: user.picture, lastSync: null });
+    const given = (user.name || '').split(' ')[0];
+    setCloudUser({ uid: user.uid || '', email: user.email, name: user.name, picture: user.picture, lastSync: null });
     const remote = await cloud.pull();
+    const remoteData = remote.data ? normalize(remote.data) : null;
     const local = S;
-    const hasLocal = Object.keys(local.entries).length > 0 && !local.settings.demo;
-    let merged = remote.data ? cloud.mergeData(hasLocal ? local : { settings: local.settings, entries: {} }, remote.data) : local;
-    if (local.settings.demo && !remote.data) merged = { settings: { ...local.settings, demo: false }, entries: {} };
-    if (local.settings.demo && remote.data) merged = { settings: { ...remote.data.settings, demo: false }, entries: remote.data.entries };
-    if (!merged.settings.name && user.givenName) merged.settings.name = user.givenName;
-    merged.settings = { ...DEFAULTS.settings, ...merged.settings, onboarded: local.settings.onboarded || merged.settings.onboarded };
+    let hasLocal = Object.keys(local.entries).length > 0 && !local.settings.demo;
+    let switched = false;
+    // Registros que já foram ligados a OUTRA conta não entram nesta sem a pessoa decidir.
+    const owner = localStorage.getItem(OWNER_KEY);
+    if (hasLocal && owner && user.uid && owner !== user.uid) {
+      const join = await confirmSheet({ title: 'Juntar os registros deste aparelho?', body: 'Este aparelho tem registros que foram sincronizados com <b>outra conta</b>. Quer copiá-los também para a conta em que você acabou de entrar? Se escolher “Cancelar”, eles saem deste aparelho e ficam só na conta anterior.', ok: 'Juntar' });
+      if (!join) { hasLocal = false; switched = true; }
+    }
+    // sem registros a levar: só as preferências do aparelho seguem; ao recusar a junção, nada pessoal da outra conta vai junto
+    const ownSettings = switched
+      ? { ...DEFAULTS.settings, theme: local.settings.theme, reminder: local.settings.reminder, onboarded: local.settings.onboarded, pin: local.settings.pin, treatments: [], u: 0 }
+      : { ...local.settings, u: 0 };
+    const base = hasLocal ? local : { settings: ownSettings, entries: {}, deleted: { entries: {}, treatments: {} } };
+    let merged = remoteData ? cloud.mergeData(base, remoteData) : base;
+    if (local.settings.demo) merged = remoteData ? { ...remoteData, settings: { ...remoteData.settings, demo: false } } : { ...base, settings: { ...local.settings, demo: false } };
+    merged = normalize(merged) || base;
+    merged.settings.pin = local.settings.pin || '';
+    merged.settings.demo = false;
+    if (!merged.settings.name && given) merged.settings.name = given.slice(0, 40);
+    merged.settings.onboarded = local.settings.onboarded || merged.settings.onboarded;
+    if (pendingConsent) { merged.settings.consent = pendingConsent; merged.settings.u = Date.now(); }
+    else if (!merged.settings.consent) {
+      // entrou sem marcar a caixa (ex.: pelo teclado): nada sobe para a nuvem sem autorização registrada
+      const yes = await confirmSheet({ title: 'Guardar na nuvem?', body: 'Tenho 18 anos ou mais e autorizo o Lúnea a guardar na nuvem (servidores da Cloudflare, que podem ficar fora do Brasil) uma cópia dos meus <b>registros de saúde</b>, ligada à minha conta, conforme a Política de privacidade e os Termos de uso.', ok: 'Autorizo' });
+      if (!yes) { try { await cloud.signOut(); } catch (e2) { /* a sessão local é apagada abaixo */ } setCloudUser(null); history.replaceState(null, '', '#/mais'); toast('Sem autorização, nada foi enviado. Você saiu da conta.'); refresh(); return; }
+      merged.settings.consent = { at: Date.now(), v: CONSENT_V }; merged.settings.u = Date.now();
+    }
     S = merged;
-    localStorage.setItem(KEY, JSON.stringify(S));
+    persist();
+    if (user.uid) localStorage.setItem(OWNER_KEY, user.uid);
+    setCloudUser({ ...cloudUser, lastSync: remote.updatedAt || null });
     await pushNow();
     applyTheme();
-    toast(remote.data ? 'Dados sincronizados com sua conta' : 'Conta conectada. Seus dados agora têm cópia na nuvem');
+    toast(remoteData ? 'Dados sincronizados com sua conta' : 'Conta conectada. Seus dados agora têm cópia na nuvem');
     history.replaceState(null, '', '#/mais');
     if (!S.settings.onboarded) { finishOnboarding(); return; }
     ui.route = 'mais';
@@ -949,21 +1107,36 @@ async function finishGoogleLogin() {
     toast(`Não foi possível entrar: ${e.message}`);
   }
 }
-async function cloudStartup() {
-  if (!cloudUser || S.settings.demo) return; // não mistura dados de exemplo com os da conta
-  try {
-    await cloud.me();
-    const remote = await cloud.pull();
-    if (remote.data && remote.updatedAt !== cloudUser.lastSync) {
-      S = { ...cloud.mergeData(S, remote.data) };
-      S.settings = { ...DEFAULTS.settings, ...S.settings };
-      localStorage.setItem(KEY, JSON.stringify(S));
-      refresh();
-    }
-    await pushNow();
-  } catch (e) {
-    if (e.status === 401) { setCloudUser(null); toast('Entre de novo na sua conta para continuar sincronizando'); refresh(); }
-  }
+// Consentimento específico para guardar dados de saúde na nuvem (LGPD, art. 11, I): marcado antes de entrar.
+const CONSENT_V = '2026-12';
+const CONSENT_KEY = 'lunea-consent';
+let pendingConsent = (() => { try { return JSON.parse(sessionStorage.getItem(CONSENT_KEY)); } catch (e) { return null; } })();
+function consentBox() {
+  return `<label class="consent"><input type="checkbox" data-consent ${pendingConsent ? 'checked' : ''}><span>Tenho 18 anos ou mais e autorizo o Lúnea a guardar na nuvem (servidores da Cloudflare, que podem ficar fora do Brasil) uma cópia dos meus <b>registros de saúde</b> — sintomas, ciclo, anotações e tratamentos —, ligada à minha conta, conforme a <a href="privacidade.html" target="_blank" rel="noopener">Política de privacidade</a> e os <a href="termos.html" target="_blank" rel="noopener">Termos de uso</a>. Posso excluir tudo quando quiser.</span></label>`;
+}
+// Busca na nuvem o que outro aparelho gravou, junta e reenvia. Devolve true quando terminou em dia.
+let syncing = null;
+function cloudStartup() {
+  if (!cloudUser || S.settings.demo) return Promise.resolve(false); // não mistura dados de exemplo com os da conta
+  syncing ||= (async () => {
+    try {
+      const { user } = await cloud.me();
+      if (user?.uid && cloudUser.uid !== user.uid) setCloudUser({ ...cloudUser, uid: user.uid });
+      if (user?.uid && !localStorage.getItem(OWNER_KEY)) localStorage.setItem(OWNER_KEY, user.uid);
+      const remote = await cloud.pull();
+      if (remote.data && remote.updatedAt !== cloudUser.lastSync) {
+        adoptRemote(remote);
+        softRefresh();
+      }
+      return await pushNow();
+    } catch (e) {
+      if (e.status === 401) { setCloudUser(null); toast('Entre de novo na sua conta para continuar sincronizando'); refresh(); return false; }
+      syncError = true;
+      paintSync();
+      return false;
+    } finally { syncing = null; }
+  })();
+  return syncing;
 }
 
 // ------------------------------------------------------------------ MAIS
@@ -1031,7 +1204,7 @@ VIEWS.tratamentos = function viewTreatments() {
   const list = [...(S.settings.treatments || [])].sort((a, b) => (b.start || '').localeCompare(a.start || ''));
   return `<div class="view stagger">${subHead('Tratamentos', 'mais', `<button class="icon-btn" data-act="tr-add" aria-label="Adicionar">${I.plus}</button>`)}
     <div class="card flat"><p style="margin:0;font-size:14px">Registre remédios, anticoncepcionais ou terapia para ver, em <b>Padrões → Ciclos</b>, quais ciclos aconteceram durante cada tratamento. Converse com seu médico antes de iniciar ou parar qualquer tratamento.</p></div>
-    ${list.length ? `<div class="list">${list.map((t) => `<div class="li"><i class="ic qi-sun">${I.pill}</i><span class="t">${esc(t.name)}${t.dose ? ` · ${esc(t.dose)}` : ''}<small class="muted">${t.start ? `desde ${fmtFull(t.start)}` : ''}${t.end ? ` até ${fmtFull(t.end)}` : ' · em uso'}</small></span><button class="icon-btn" style="box-shadow:none;background:var(--surface-2)" data-act="tr-del" data-id="${t.id}" aria-label="Remover">${sized(I.trash, 18)}</button></div>`).join('')}</div>`
+    ${list.length ? `<div class="list">${list.map((t) => `<div class="li"><i class="ic qi-sun">${I.pill}</i><span class="t">${esc(t.name)}${t.dose ? ` · ${esc(t.dose)}` : ''}<small class="muted">${t.start ? `desde ${fmtFull(t.start)}` : ''}${t.end ? ` até ${fmtFull(t.end)}` : ' · em uso'}</small></span><button class="icon-btn" style="box-shadow:none;background:var(--surface-2)" data-act="tr-del" data-id="${esc(t.id)}" aria-label="Remover">${sized(I.trash, 18)}</button></div>`).join('')}</div>`
       : `<div class="card empty"><div class="art" style="background:var(--sun-soft);display:grid;place-items:center;color:var(--sun)">${sized(I.pill, 48)}</div><h2>Nenhum tratamento</h2><p>Adicione o primeiro para comparar seus ciclos.</p><button class="btn primary" data-act="tr-add">${I.plus} Adicionar tratamento</button></div>`}
   </div>`;
 };
@@ -1044,8 +1217,10 @@ function openTreatmentSheet() {
   scrim.querySelector('#tr-save').addEventListener('click', () => {
     const name = scrim.querySelector('#tr-name').value.trim();
     if (!name) { toast('Dê um nome ao tratamento'); return; }
-    S.settings.treatments = [...(S.settings.treatments || []), { id: Date.now().toString(36), name, dose: scrim.querySelector('#tr-dose').value.trim(), start: scrim.querySelector('#tr-start').value || TODAY(), end: scrim.querySelector('#tr-end').value || '' }];
-    save();
+    const start = scrim.querySelector('#tr-start').value, end = scrim.querySelector('#tr-end').value;
+    if (end && start && end < start) { toast('O fim não pode ser antes do início'); return; }
+    S.settings.treatments = [...(S.settings.treatments || []), { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name, dose: scrim.querySelector('#tr-dose').value.trim(), start: isISODate(start) ? start : TODAY(), end: isISODate(end) ? end : '', u: Date.now() }];
+    saveSettings();
     closeSheet();
     toast('Tratamento adicionado');
     refresh();
@@ -1071,7 +1246,7 @@ VIEWS.relatorio = function viewReport() {
     <p>${S.settings.name ? `<b>${esc(S.settings.name)}</b> · ` : ''}Gerado em ${fmtDate(today)}${dates.length ? ` · Período: ${fmtFull(dates[0])} a ${fmtFull(dates[dates.length - 1])}` : ''}</p>
     <p style="margin:0"><small>${Object.values(S.entries).filter((x) => answered(x) > 0).length} dias com registro · ${res.onsets.length} início(s) de menstruação${lens.length ? ` · ciclo médio ${Math.round(mean(lens))} dias (${Math.min(...lens)}–${Math.max(...lens)})` : ''}</small></p></div>
   <div class="status-hero ${TONE[st.tone] || 'info'}"><span class="tag">Resultado C-PASS</span><h2>${esc(st.title)}</h2><p>${esc(st.body)}</p>
-    <p style="margin-top:8px"><small>Ciclos analisáveis: ${res.analyzable} · compatíveis com TDPM: ${res.nPMDD} · sintoma emocional central cíclico: ${res.nMRMD} · piora sem remissão (PME): ${res.nPME}</small></p></div>`;
+    <p style="margin-top:8px"><small>Ciclos analisáveis: ${res.analyzable} · compatíveis com TDPM: ${res.nPMDD} · sintoma emocional central cíclico: ${res.nMRMD} · piora sem remissão (PME): ${res.nPME}</small></p>${dxNotes(res)}</div>`;
   const tr = S.settings.treatments || [];
   if (tr.length) h += `<div class="card"><h2>Tratamentos registrados</h2><table class="data"><tbody>${tr.map((t) => `<tr><td>${esc(t.name)}${t.dose ? ` (${esc(t.dose)})` : ''}</td><td>${t.start ? fmtFull(t.start) : ''} – ${t.end ? fmtFull(t.end) : 'em uso'}</td></tr>`).join('')}</tbody></table></div>`;
   if (res.onsets.length) h += `<div class="card"><h2>Perfil médio — sintomas emocionais centrais</h2>${profileChart(averageProfile(res.onsets, signalFn(S.entries, 'core')))}<p class="ref" style="margin:6px 0 0">Média dos itens 1–8 por dia do ciclo (dia 1 = início do fluxo), ${plural(res.onsets.length, 'ciclo', 'ciclos')}.</p></div>`;
@@ -1085,8 +1260,8 @@ VIEWS.relatorio = function viewReport() {
       h += '</tr>';
     }
     h += '<tr><td><b>Classificação do ciclo</b></td>';
-    for (const c of analyzable) h += `<td class="num"><small>${c.diagnosis === 'PMDD' ? 'TDPM' : c.diagnosis === 'MRMD' ? 'MRMD' : c.diagnosis === 'physical' ? 'não central' : '—'}</small></td>`;
-    h += '</tr></tbody></table><p class="ref" style="margin:8px 0 0">✓ cumpre critérios C-PASS · ~ piora pré-menstrual sem remissão pós-menstrual · ★ sintoma afetivo central</p></div>';
+    for (const c of analyzable) h += `<td class="num"><small>${c.diagnosis === 'PMDD' ? 'TDPM' : c.noImpairment ? 'sem prejuízo' : c.diagnosis === 'MRMD' ? 'MRMD' : c.diagnosis === 'physical' ? 'não central' : '—'}</small></td>`;
+    h += '</tr></tbody></table><p class="ref" style="margin:8px 0 0">✓ cumpre critérios C-PASS · ~ piora pré-menstrual sem remissão pós-menstrual · ★ sintoma afetivo central · “sem prejuízo”: 5 ou mais domínios cíclicos, mas sem prejuízo funcional registrado (itens 22–24)</p></div>';
     h += `<div class="card"><h2>Pré × pós por domínio</h2>${domainBars(domainRowsFor(analyzable))}<div class="legend"><span><i class="lg-line" style="--c:var(--tide)"></i>pré (−7 a −1)</span><span><i class="lg-line" style="--c:var(--foam)"></i>pós (4 a 10)</span></div></div>`;
     h += '<div class="card"><h2>Médias por item (ciclos analisáveis)</h2><table class="data"><thead><tr><th>Item</th><th class="num">Pré</th><th class="num">Pós</th><th class="num">Δ%</th><th class="num">Ciclos ✓</th></tr></thead><tbody>';
     for (const it of ITEMS) {
@@ -1130,7 +1305,7 @@ VIEWS.onboarding = function viewOnboarding() {
     body = `<h1 style="text-align:left;font-size:28px;margin-bottom:22px">Antes de começar</h1>
       <div class="feat"><i class="qi-foam">${I.shield}</i><div><b>Privado por padrão</b><span>Seus registros ficam neste aparelho. Se quiser, entre com Google ou Apple para guardar uma cópia protegida na nuvem — é opcional.</span></div></div>
       <div class="feat"><i class="qi-sun">${I.info}</i><div><b>Não é um diagnóstico</b><span>O app organiza seus registros. A avaliação é sempre de um profissional de saúde.</span></div></div>
-      <div class="feat"><i class="qi-coral">${I.phone}</i><div><b>Em crise, peça ajuda</b><span>CVV 188 (24 h, gratuito) · SAMU 192.</span></div></div>`;
+      <div class="feat"><i class="qi-coral">${I.phone}</i><div><b>Em crise, peça ajuda</b><span><a href="tel:188">CVV 188</a> (24 h, gratuito) · <a href="tel:192">SAMU 192</a>.</span></div></div>`;
     foot = `${back}<button class="btn primary grow" data-act="ob-next">Entendi</button>`;
   } else {
     body = `<h1 style="text-align:left;font-size:28px;margin-bottom:6px">Seu ciclo</h1><p class="muted" style="margin-bottom:20px">Tudo pode ser ajustado depois.</p>
@@ -1139,13 +1314,17 @@ VIEWS.onboarding = function viewOnboarding() {
       <label class="field"><span>Duração média do ciclo (dias)</span><input type="number" id="ob-cycle" min="18" max="60" value="${S.settings.cycleLen}"></label>`;
     foot = `${back}<button class="btn primary grow" data-act="ob-finish">Começar a registrar</button>`;
   }
-  const extra = step === 3 ? `<div class="ob-cloud"><div class="or"><span>ou</span></div><div class="login-btns"><div class="gbtn" id="gbtn"></div><button type="button" class="btn block social-btn apple" id="abtn" data-act="apple-login" hidden><svg width="17" height="20" viewBox="0 0 17 20" aria-hidden="true"><path fill="currentColor" d="M14.1 10.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.7-1-2.7-4.1zM11.5 3c.7-.9 1.2-2 1-3.2-1 0-2.3.7-3 1.6-.7.8-1.3 2-1.1 3.1 1.2.1 2.3-.6 3.1-1.5z"/></svg><span>Continuar com a Apple</span></button></div><small class="muted">Já usa o Lúnea? Entre com sua conta para recuperar seus registros.</small></div><button class="btn ghost block" data-act="ob-demo" style="margin-top:8px">Explorar com dados de exemplo</button>` : '';
+  const extra = step === 3 ? `<div class="ob-cloud"><div class="or"><span>ou</span></div>${consentBox()}<div class="login-btns ${pendingConsent ? '' : 'locked'}"><div class="gbtn" id="gbtn"></div><button type="button" class="btn block social-btn apple" id="abtn" data-act="apple-login" hidden><svg width="17" height="20" viewBox="0 0 17 20" aria-hidden="true"><path fill="currentColor" d="M14.1 10.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.7-1-2.7-4.1zM11.5 3c.7-.9 1.2-2 1-3.2-1 0-2.3.7-3 1.6-.7.8-1.3 2-1.1 3.1 1.2.1 2.3-.6 3.1-1.5z"/></svg><span>Continuar com a Apple</span></button></div><small class="muted">Já usa o Lúnea? Entre com sua conta para recuperar seus registros.</small></div><button class="btn ghost block" data-act="ob-demo" style="margin-top:8px">Explorar com dados de exemplo</button>` : '';
   return `<div class="ob"><div class="ob-body ${ui.obDir}">${body}</div>${dots}<div class="row">${foot}</div>${extra}</div>`;
 };
 
 // ------------------------------------------------------------------ ARQUIVOS E TEMA
 function downloadFile(name, content, type) {
-  const blob = new Blob([content], { type });
+  const blob = content instanceof Blob ? content : new Blob([content], { type });
+  if (cloud.isNative()) {
+    const file = new File([blob], name, { type });
+    if (navigator.canShare?.({ files: [file] })) { navigator.share({ files: [file], title: name }).catch(() => {}); return; }
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = name;
@@ -1185,16 +1364,16 @@ const actions = {
   day: (el) => openDay(el.dataset.d),
   'ci-close': () => { const r = ui.ciReturn || 'hoje'; ui.ci = null; go(r); },
   'ci-flow': (el) => {
-    const e = getEntry(ui.ci.d);
+    const e = touch(ui.ci.d);
     e.flow = el.dataset.v;
     e.flowSet = true;
     save();
     haptic();
     el.parentElement.querySelectorAll('.opt').forEach((o) => o.classList.toggle('sel', o === el));
-    setTimeout(() => ciGo(nextAfterFlow()), 240);
+    setTimeout(() => { if (ui.ci && parseHash().name === 'checkin') ciGo(nextAfterFlow()); }, 240);
   },
   'ci-calm': () => {
-    const e = getEntry(ui.ci.d);
+    const e = touch(ui.ci.d);
     for (const id of ALL_IDS) if (typeof e.r[id] !== 'number') e.r[id] = 1;
     save();
     haptic(15);
@@ -1204,7 +1383,7 @@ const actions = {
   'ci-go': (el) => { ui.ci.fix = false; ciGo(Number(el.dataset.s), el.dataset.dir || 'fwd'); },
   'ci-set': (el) => {
     const id = Number(el.dataset.id), v = Number(el.dataset.v);
-    const e = getEntry(ui.ci.d);
+    const e = touch(ui.ci.d);
     e.r[id] = v;
     save();
     haptic();
@@ -1218,7 +1397,7 @@ const actions = {
     if (sec && sec.ids.every((x) => typeof e.r[x] === 'number')) document.getElementById('ci-next')?.classList.add('ready');
   },
   'ci-none': () => {
-    const e = getEntry(ui.ci.d);
+    const e = touch(ui.ci.d);
     for (const id of SECTIONS[ui.ci.step].ids) if (typeof e.r[id] !== 'number') e.r[id] = 1;
     save();
     haptic();
@@ -1242,12 +1421,12 @@ const actions = {
   },
   'ci-resume': () => { ui.ci.fix = true; ciGo(sectionIndexOf(ALL_IDS[firstUnanswered(S.entries[ui.ci.d])])); },
   'ci-tag': (el) => {
-    const e = getEntry(ui.ci.d);
+    const e = touch(ui.ci.d);
     const k = el.dataset.k;
     e.tags = (e.tags || []).includes(k) ? e.tags.filter((x) => x !== k) : [...(e.tags || []), k];
     save();
     haptic();
-    el.classList.toggle('on');
+    el.setAttribute('aria-pressed', String(el.classList.toggle('on')));
   },
   'cal-prev': () => { const [y, m] = ui.calMonth.split('-').map(Number); ui.calMonth = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7); ui.calAnim = 'prev'; refresh(); },
   'cal-next': () => { const [y, m] = ui.calMonth.split('-').map(Number); ui.calMonth = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7); ui.calAnim = 'next'; refresh(); },
@@ -1263,8 +1442,8 @@ const actions = {
     const sc = openSheet(`<h2>Meu plano de autocuidado</h2><p class="sub">Uma ação por linha. Pense no que costuma ajudar você nos dias difíceis.</p>
       <textarea id="plan-txt" rows="8" style="width:100%;margin:12px 0">${esc(plan.join('\n'))}</textarea><button class="btn primary block" id="plan-save">Salvar</button>`);
     sc.querySelector('#plan-save').addEventListener('click', () => {
-      S.settings.sosPlan = sc.querySelector('#plan-txt').value.split('\n').map((x) => x.trim()).filter(Boolean).slice(0, 12);
-      save(); closeSheet(); toast('Plano salvo'); refresh();
+      S.settings.sosPlan = sc.querySelector('#plan-txt').value.split('\n').map((x) => x.trim().slice(0, 120)).filter(Boolean).slice(0, 12);
+      saveSettings(); closeSheet(); toast('Plano salvo'); refresh();
     });
   },
   pin: async () => {
@@ -1273,7 +1452,7 @@ const actions = {
       return;
     }
     let first = null;
-    const el = pinPad('Crie um PIN', 'Escolha 4 dígitos para proteger seus registros.', async (v, box) => {
+    const el = pinPad('Crie um PIN', 'Escolha 4 dígitos. O PIN esconde o app de quem pegar seu celular; não é criptografia.', async (v, box) => {
       if (!first) { first = v; box.querySelector('h2').textContent = 'Confirme o PIN'; box.querySelector('p').textContent = 'Digite os mesmos 4 dígitos.'; return 'next'; }
       if (v !== first) { first = null; box.querySelector('h2').textContent = 'Não conferiu — crie de novo'; box.querySelector('p').textContent = 'Escolha 4 dígitos.'; return false; }
       S.settings.pin = await sha(v);
@@ -1288,18 +1467,25 @@ const actions = {
   },
   'theme-toggle': () => {
     S.settings.theme = isDark() ? 'light' : 'dark';
-    save();
+    saveSettings();
     const run = () => { applyTheme(); refresh(); };
     if (document.startViewTransition && !reduceMotion()) { document.documentElement.dataset.dir = 'fade'; document.startViewTransition(run); } else run();
   },
   'save-name': () => {
     const v = document.getElementById('hoje-name').value.trim();
     if (!v) { toast('Digite um nome'); return; }
-    S.settings.name = v; save(); toast(`Prazer, ${v.split(' ')[0]}!`); refresh();
+    S.settings.name = v.slice(0, 40); saveSettings(); toast(`Prazer, ${v.split(' ')[0]}!`); refresh();
   },
-  'skip-name': () => { S.settings.skipName = true; save(); refresh(); },
-  'sync-now': async () => { toast('Sincronizando…'); await cloudStartup(); await pushNow(); toast(cloudUser ? 'Tudo sincronizado' : 'Não foi possível sincronizar'); refresh(); },
+  'skip-name': () => { S.settings.skipName = true; saveSettings(); refresh(); },
+  'sync-now': async () => {
+    if (S.settings.demo) { toast('Os dados de exemplo não são enviados para a nuvem'); return; }
+    toast('Sincronizando…');
+    const ok = await cloudStartup();
+    toast(ok ? 'Tudo sincronizado' : navigator.onLine ? 'Não foi possível sincronizar. Tente de novo em instantes.' : 'Sem internet. Sincronizamos quando a conexão voltar.');
+    refresh();
+  },
   'apple-login': async (el) => {
+    if (!pendingConsent) { toast('Marque a autorização acima para continuar'); return; }
     el.disabled = true;
     try { await cloud.signInWithApple(); } catch (e) { if (!/cancel|1001/i.test(String(e?.message || e))) toast(`Não foi possível entrar com a Apple: ${e.message || e}`); } finally { el.disabled = false; }
   },
@@ -1307,16 +1493,18 @@ const actions = {
     const ok = await confirmSheet({ title: 'Sair da conta?', body: 'Os registros continuam neste aparelho e na nuvem. Novos registros deixam de ser sincronizados até você entrar de novo.', ok: 'Sair' });
     if (!ok) return;
     clearTimeout(pushTimer);
-    await pushNow();
+    const sent = await pushNow();
+    if (!sent && !S.settings.demo && !(await confirmSheet({ title: 'Sair mesmo assim?', body: 'Não foi possível enviar as últimas alterações para a nuvem. Elas continuam neste aparelho, mas não estarão na sua conta.', ok: 'Sair assim mesmo' }))) return;
     try { await cloud.signOut(); } catch (e) { /* offline */ }
     setCloudUser(null);
+    syncError = false;
     toast('Você saiu da conta');
     refresh();
   },
   'delete-account': async () => {
     const ok = await confirmSheet({ title: 'Excluir conta?', body: 'Isso apaga <b>permanentemente</b> sua conta e a cópia dos seus dados na nuvem. Os registros deste aparelho continuam aqui. Não pode ser desfeito.', ok: 'Excluir da nuvem', danger: true });
     if (!ok) return;
-    try { clearTimeout(pushTimer); await cloud.deleteAccount(); setCloudUser(null); toast('Conta e dados da nuvem excluídos'); refresh(); } catch (e) { toast(`Não foi possível excluir: ${e.message}`); }
+    try { clearTimeout(pushTimer); const r = await cloud.deleteAccount(); setCloudUser(null); localStorage.removeItem(OWNER_KEY); delete S.settings.consent; persist(); toast(r?.appleRevoked === false ? 'Conta excluída. Para concluir na Apple: Ajustes › ID Apple › Iniciar sessão com a Apple › Lúnea › Parar de usar' : 'Conta e dados da nuvem excluídos'); refresh(); } catch (e) { toast(`Não foi possível excluir: ${e.message}`); }
   },
   mapc: (el) => { ui.mapCycle = el.dataset.o; refresh(); },
   print: () => window.print(),
@@ -1340,16 +1528,17 @@ const actions = {
     } finally { el.disabled = false; el.innerHTML = label; }
   },
   csv: () => { exportCSV(); toast('Planilha exportada'); },
-  backup: () => { downloadFile(`lunea-backup-${TODAY()}.json`, JSON.stringify({ app: 'lunea', version: 1, ...S }, null, 2), 'application/json'); toast('Backup salvo'); },
+  backup: () => { downloadFile(`lunea-backup-${TODAY()}.json`, JSON.stringify({ app: 'lunea', version: 2, settings: { ...S.settings, pin: '' }, entries: S.entries, deleted: S.deleted }, null, 2), 'application/json'); toast('Backup salvo'); },
   restore: () => document.getElementById('restore-file')?.click(),
   demo: async () => {
     if (Object.keys(S.entries).length && !S.settings.demo) {
       const ok = await confirmSheet({ title: 'Carregar exemplo?', body: 'Seus registros atuais serão substituídos por dados fictícios.', ok: 'Carregar', danger: true });
       if (!ok) return;
     }
+    clearTimeout(pushTimer);
     S.entries = makeDemo(TODAY());
     S.settings.demo = true;
-    save();
+    persist(); // dados de exemplo ficam só no aparelho
     toast('Dados de exemplo carregados');
     if (parseHash().name === 'hoje') refresh(); else go('hoje');
   },
@@ -1360,6 +1549,7 @@ const actions = {
     clearTimeout(pushTimer);
     if (cloudUser) { try { await cloud.signOut(); } catch (e) { /* offline */ } setCloudUser(null); }
     localStorage.removeItem(KEY);
+    localStorage.removeItem(OWNER_KEY);
     S = structuredClone(DEFAULTS);
     ui.ob = 0;
     applyTheme();
@@ -1376,8 +1566,9 @@ const actions = {
     s.name = document.getElementById('set-name').value.trim();
     s.cycleLen = Math.min(60, Math.max(18, Number(document.getElementById('set-cycle').value) || 28));
     s.periodLen = Math.min(12, Math.max(1, Number(document.getElementById('set-period').value) || 5));
-    s.lastPeriod = document.getElementById('set-last').value || null;
-    save();
+    const lp = document.getElementById('set-last').value;
+    s.lastPeriod = isISODate(lp) && lp <= TODAY() ? lp : null;
+    saveSettings();
     toast('Ajustes salvos');
     go('mais');
   },
@@ -1388,7 +1579,8 @@ const actions = {
     const ok = await confirmSheet({ title: 'Remover tratamento?', body: `“${esc(t.name)}” será removido da lista.`, ok: 'Remover', danger: true });
     if (!ok) return;
     S.settings.treatments = S.settings.treatments.filter((x) => x.id !== t.id);
-    save();
+    S.deleted.treatments[t.id] = Date.now();
+    saveSettings();
     refresh();
   },
   'ob-next': () => { ui.ob = Math.min(3, ui.ob + 1); ui.obDir = ''; draw(); },
@@ -1403,11 +1595,12 @@ const actions = {
       for (let i = 0; i < s.periodLen; i++) {
         const d = addDays(last, i);
         if (d > TODAY()) break;
-        const e = getEntry(d);
+        const e = touch(d);
         e.flow = 'M';
         e.flowSet = true;
       }
     }
+    s.u = Date.now();
     finishOnboarding();
   },
   'ob-demo': () => {
@@ -1431,14 +1624,23 @@ document.addEventListener('input', (ev) => {
   const t = ev.target;
   if (t.dataset.note) {
     clearTimeout(noteTimer);
-    noteTimer = setTimeout(() => { const e = getEntry(t.dataset.note); e.note = t.value; cleanupEntry(t.dataset.note); save(); }, 300);
+    const d = t.dataset.note;
+    if (!isISODate(d)) return;
+    noteTimer = setTimeout(() => { const e = touch(d); e.note = t.value.slice(0, 4000); cleanupEntry(d); save(); }, 300);
   }
 });
 document.addEventListener('change', (ev) => {
   const t = ev.target;
+  if (t.matches?.('[data-consent]')) {
+    pendingConsent = t.checked ? { at: Date.now(), v: CONSENT_V } : null;
+    try { if (pendingConsent) sessionStorage.setItem(CONSENT_KEY, JSON.stringify(pendingConsent)); else sessionStorage.removeItem(CONSENT_KEY); } catch (e) { /* sem sessionStorage */ }
+    document.querySelectorAll('.login-btns').forEach((b) => { b.classList.toggle('locked', !pendingConsent); b.inert = !pendingConsent; });
+    return;
+  }
   if (t.dataset.set) {
+    if (!['reminder', 'theme'].includes(t.dataset.set)) return;
     S.settings[t.dataset.set] = t.value;
-    save();
+    saveSettings();
     if (t.dataset.set === 'theme') applyTheme();
     toast('Preferência salva');
   }
@@ -1446,11 +1648,19 @@ document.addEventListener('change', (ev) => {
     const reader = new FileReader();
     reader.onload = async () => {
       try {
-        const data = JSON.parse(reader.result);
-        if (!data.entries) throw new Error('formato');
+        const data = normalize(JSON.parse(reader.result));
+        if (!data) throw new Error('formato');
         const ok = await confirmSheet({ title: 'Restaurar backup?', body: `O arquivo tem ${plural(Object.keys(data.entries).length, 'dia', 'dias')}. Os dados atuais serão substituídos.`, ok: 'Restaurar' });
         if (!ok) return;
-        S = { settings: { ...DEFAULTS.settings, ...data.settings, onboarded: true }, entries: data.entries };
+        // o backup substitui tudo: os dias voltam com carimbo de agora para prevalecerem na sincronização
+        const now = Date.now();
+        for (const e of Object.values(data.entries)) e.u = now;
+        for (const d of Object.keys(S.entries)) if (!data.entries[d]) data.deleted.entries[d] = now;
+        data.settings.treatments = (data.settings.treatments || []).map((t) => ({ ...t, u: now }));
+        for (const t of data.settings.treatments) delete data.deleted.treatments[t.id];
+        for (const t of S.settings.treatments || []) if (t.id && !data.settings.treatments.some((x) => x.id === t.id)) data.deleted.treatments[t.id] = now;
+        if (S.settings.consent) data.settings.consent = S.settings.consent;
+        S = { settings: { ...data.settings, onboarded: true, demo: false, pin: S.settings.pin || '', u: now }, entries: data.entries, deleted: data.deleted };
         save();
         applyTheme();
         toast('Backup restaurado');
@@ -1474,6 +1684,15 @@ document.addEventListener('pointerdown', (ev) => {
 });
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape') closeSheet();
+  // mapa do ciclo: as setas andam pelas células e mostram o valor
+  const c = ev.target.closest?.('.cm-c');
+  const step = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[ev.key];
+  if (!c || !step) return;
+  const to = c.closest('.cmap')?.querySelector(`.cm-c[data-r="${Number(c.dataset.r) + step[0]}"][data-c="${Number(c.dataset.c) + step[1]}"]`);
+  if (!to) return;
+  ev.preventDefault();
+  c.tabIndex = -1; to.tabIndex = 0; to.focus();
+  if (to.dataset.tip) showTip(to);
 });
 window.addEventListener('hashchange', onRoute);
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; });
