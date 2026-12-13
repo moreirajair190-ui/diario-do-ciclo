@@ -27,9 +27,11 @@ export const ARTICLES = [
     html: `<p>Usamos o <strong>DRSP</strong> (Registro Diário da Intensidade dos Problemas) e o sistema de pontuação <strong>C-PASS</strong>. Para cada sintoma, em cada ciclo, comparamos a <strong>semana pré-menstrual</strong> (dias −7 a −1) com a <strong>semana pós-menstrual</strong> (dias 4 a 10, sendo o dia 1 o início do fluxo):</p>
     <ul><li><strong>Intensidade:</strong> chega a 4 (média) ou mais antes da menstruação;</li>
     <li><strong>Duração:</strong> em pelo menos 2 dias;</li>
-    <li><strong>Elevação:</strong> a semana pré-menstrual fica pelo menos 30% acima da pós-menstrual;</li>
+    <li><strong>Elevação:</strong> a média da semana pré-menstrual supera a da pós-menstrual em pelo menos 30% da faixa da escala que você costuma usar (sua maior nota menos 1);</li>
     <li><strong>Remissão:</strong> nenhuma nota acima de 3 (leve) depois da menstruação.</li></ul>
-    <p>Um ciclo é compatível com TDPM quando 5 ou mais grupos de sintomas cumprem isso, incluindo pelo menos 1 emocional central — e isso precisa se repetir em 2 ciclos.</p>
+    <p>Cada sintoma precisa ter nota em pelo menos 2 dias de cada semana, e o ciclo, pelo menos 4 dias registrados em cada uma.</p>
+    <p>Um ciclo é compatível com TDPM quando 5 ou mais grupos de sintomas cumprem isso, incluindo pelo menos 1 emocional central, e há <strong>impacto no dia a dia</strong>: pelo menos um dos três itens de prejuízo (trabalho ou estudos, atividades e lazer, relacionamentos) chega a 4 ou mais em 2 dias antes da menstruação. Isso precisa se repetir em pelo menos 2 ciclos e em mais da metade dos ciclos analisados.</p>
+    <p>O resultado é um apoio para a consulta e <strong>não substitui o diagnóstico</strong> feito por profissional de saúde.</p>
     <p class="ref">Eisenlohr-Moul TA et al. Am J Psychiatry. 2017;174(1):51–59. · Endicott J et al. Arch Womens Ment Health. 2006;9:41–49.</p>`,
   },
   {
@@ -52,4 +54,5 @@ export const ARTICLES = [
 ];
 
 export const CRISIS_HTML = `<p>Se você tiver pensamentos de se machucar ou de que não vale a pena viver, procure ajuda agora — mesmo que pense que “vai passar quando a menstruação vier”.</p>
-<p><strong>CVV 188</strong> (ligação gratuita, 24 horas, ou chat em cvv.org.br) · <strong>SAMU 192</strong> · ou o pronto-socorro mais próximo.</p>`;
+<p><a class="btn coral block" href="tel:188">Ligar para o CVV · 188</a></p>
+<p>Ligação gratuita, 24 horas. <a href="https://cvv.org.br" target="_blank" rel="noopener">Chat do CVV em cvv.org.br</a> · <a href="tel:192"><strong>SAMU 192</strong></a> · ou o pronto-socorro mais próximo.</p>`;
